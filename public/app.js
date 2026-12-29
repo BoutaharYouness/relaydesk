@@ -968,7 +968,7 @@ function renderOverviewTab(profile) {
     '<div class="stat"><span>Total messages</span><strong>' + num(m.total_messages) + '</strong></div>' +
     '<div class="stat"><span>Sent by you</span><strong>' + num(m.my_messages) + '</strong></div>' +
     '<div class="stat"><span>From them</span><strong>' + num(m.their_messages) + '</strong></div>' +
-    '<div class="stat"><span>Pending AI sync</span><strong>' + pending + '</strong></div>' +
+    '<div class="stat"><span>Pending profile refresh</span><strong>' + pending + '</strong></div>' +
     '</div>';
 
   const aboutParts = [];
@@ -1069,7 +1069,7 @@ function renderEditTab(profile) {
         '<div class="form-field"><label for="f_name">Display name</label><input class="input" id="f_name" value="' + escapeHtml(profile.display_name || '') + '" placeholder="Enter real contact name…" /></div>' +
         '<div class="form-field"><label>Core labels</label><div class="label-toggle-grid">' + labels + '</div></div>' +
         '<div class="form-field"><label for="f_custom_tags">Custom tags (comma-separated)</label><input class="input" id="f_custom_tags" value="' + escapeHtml((profile.custom_tags || []).join(', ')) + '" /></div>' +
-        '<div class="form-field"><label for="f_pinned_labels">Pinned labels (AI never overwrites)</label><input class="input" id="f_pinned_labels" value="' + escapeHtml((profile.pinned_labels || []).join(', ')) + '" /></div>' +
+        '<div class="form-field"><label for="f_pinned_labels">Pinned labels (automated updates do not overwrite)</label><input class="input" id="f_pinned_labels" value="' + escapeHtml((profile.pinned_labels || []).join(', ')) + '" /></div>' +
         '<div class="form-field"><label for="f_relationship">Relationship &amp; role</label><input class="input" id="f_relationship" value="' + escapeHtml(profile.relationship || '') + '" /></div>' +
         '<div class="form-field"><label for="f_languages">Preferred languages, dialect &amp; slang</label><input class="input" id="f_languages" value="' + escapeHtml(profile.preferred_languages || '') + '" /></div>' +
         '<div class="form-field"><label for="f_group_context">' + (profile.is_group ? 'Key group members' : 'Shared groups') + '</label><input class="input" id="f_group_context" value="' + escapeHtml(profile.group_context || '') + '" /></div>' +
@@ -1078,7 +1078,7 @@ function renderEditTab(profile) {
         '<div class="form-field"><label for="f_bio">Bio &amp; key facts</label><textarea class="textarea" id="f_bio">' + escapeHtml(profile.bio_and_facts || '') + '</textarea></div>' +
         '<div class="form-field"><label for="f_style">Communication style &amp; tone</label><textarea class="textarea" id="f_style">' + escapeHtml(profile.communication_style || '') + '</textarea></div>' +
         '<div class="form-field"><label for="f_guidelines">Writing guidelines (do’s &amp; don’ts)</label><textarea class="textarea" id="f_guidelines">' + escapeHtml(profile.writing_guidelines || '') + '</textarea></div>' +
-        '<div class="form-field"><label for="f_pinned_notes">Pinned manual notes (AI never overwrites)</label><textarea class="textarea" id="f_pinned_notes">' + escapeHtml(profile.pinned_notes || '') + '</textarea></div>' +
+        '<div class="form-field"><label for="f_pinned_notes">Pinned manual notes (automated updates do not overwrite)</label><textarea class="textarea" id="f_pinned_notes">' + escapeHtml(profile.pinned_notes || '') + '</textarea></div>' +
         '<div class="form-field"><label for="f_topics">Ongoing topics (one per line)</label><textarea class="textarea" id="f_topics">' + escapeHtml((profile.ongoing_topics || []).join('\n')) + '</textarea></div>' +
       '</div>' +
     '</div>' +
@@ -1087,7 +1087,7 @@ function renderEditTab(profile) {
         '<button type="button" class="btn ghost small" data-action="add-shared-detail">+ Add Detail</button></div>' +
       '<div id="shared-details-editor">' + renderSharedDetailsEditor() + '</div>' +
     '</div>' +
-    '<div class="edit-foot"><span class="small">Pinned fields stay locked against automatic AI updates.</span>' +
+    '<div class="edit-foot"><span class="small">Pinned fields stay locked against automated updates.</span>' +
       '<button class="btn primary" data-action="save-profile">Save Profile</button></div>' +
   '</div>';
 }
@@ -2110,7 +2110,7 @@ function renderFollowupsView() {
       '<p class="qp-quote">“' + escapeHtml(p.open_commitment ? p.open_commitment.detail : (p.last_message_preview || 'No message yet')) + '”</p></div>' +
       '<div class="qp-card"><div class="qp-label"><span>Writing Style DNA · ' + escapeHtml(formatFallbackName(p).split(' ')[0]) + '</span><span class="mono">96% match</span></div>' +
       '<div style="color:var(--muted);font-size:11.5px;line-height:1.5">' + escapeHtml(p.communication_style || 'No style profile yet.') + '</div></div>' +
-      '<div class="draft-box"><div class="qp-label" style="color:var(--accent-ink)"><span>MCP Suggested Reply</span><span class="mono">Local model</span></div>' +
+      '<div class="draft-box"><div class="qp-label" style="color:var(--accent-ink)"><span>MCP Suggested Reply</span><span class="mono">Draft preview</span></div>' +
       '<div class="draft-text">' + escapeHtml(draft) + '</div>' +
       '<div class="draft-actions"><button class="btn-send" type="button" data-action="approve-draft">Approve &amp; Send ↵</button>' +
       '<button class="btn-sec" type="button" data-action="regenerate-draft">Regenerate</button>' +
@@ -2123,7 +2123,7 @@ function renderFollowupsView() {
       '<div class="q-sub"><span class="badge acct">' + (selectedAccountId === 'all' ? 'All accounts' : escapeHtml(getAccountLabel(selectedAccountId))) + '</span>' +
       '<button class="btn primary" type="button" data-action="auto-draft-all">Auto-draft all</button></div></header>' +
       '<div class="q-kbar"><span><kbd>J</kbd><kbd>K</kbd> navigate</span><span><kbd>R</kbd> draft reply</span><span><kbd>S</kbd> snooze</span><span><kbd>E</kbd> mark done</span><span class="mono" style="margin-left:auto">MCP triage · synced just now</span></div>' +
-      (commitments.length ? section('Open Commitments · AI Detected', commitments.map((item) => followupRowHtml(item, selectedKey)).join(''), commitments.length) : '') +
+      (commitments.length ? section('Open Commitments', commitments.map((item) => followupRowHtml(item, selectedKey)).join(''), commitments.length) : '') +
       (cooling.length ? section('Cooling Down · Relationship Drift', cooling.map((item) => followupRowHtml(item, selectedKey)).join(''), cooling.length) : '') +
     '</section>' + preview + '</div>' + followupMobileHtml(items);
   updateNavCounts();
@@ -2195,7 +2195,7 @@ function buildViewRail(active) {
 function agentsCodeBlock(status) {
   const endpoint = (status && status.endpoint) || (window.location.origin + '/mcp');
   const esc = escapeHtml(endpoint);
-  return '<pre class="code-block mono">{\n  <span class="k">"mcpServers"</span>: {\n    <span class="k">"whatsapp-crm"</span>: {\n      <span class="k">"url"</span>: <span class="g">"' + esc + '"</span>,\n      <span class="k">"headers"</span>: { <span class="k">"Authorization"</span>: <span class="g">"Bearer wa_live_••••••••"</span> }\n    }\n  }\n}</pre>';
+  return '<pre class="code-block mono">{\n  <span class="k">"mcpServers"</span>: {\n    <span class="k">"relaydesk"</span>: {\n      <span class="k">"url"</span>: <span class="g">"' + esc + '"</span>,\n      <span class="k">"headers"</span>: { <span class="k">"Authorization"</span>: <span class="g">"Bearer YOUR_SCOPED_API_KEY"</span> }\n    }\n  }\n}</pre>';
 }
 
 function renderAgentsView() {
@@ -2205,22 +2205,19 @@ function renderAgentsView() {
   const endpoint = status.endpoint || (window.location.origin + '/mcp');
   root.innerHTML = '<div class="mcp-app">' + buildViewRail('agents') +
     '<main class="mcp-main"><header class="topbar"><div class="topbar-l"><h1>MCP Clients</h1>' +
-      '<span class="live-badge"><i></i>Server listening · ' + status.tool_count + ' tools · ' + status.client_count + ' clients</span></div>' +
+      '<span class="live-badge"><i></i>Server listening · ' + status.tool_count + ' tools · ' + status.client_count + ' event subscribers</span></div>' +
       '<div class="topbar-r"><button class="btn ghost" type="button" data-action="rotate-token">Rotate token</button>' +
       '<button class="btn primary" type="button" data-action="test-tool-call">Test tool call ↵</button></div></header>' +
       '<div class="mcp-grid"><section class="mcp-left">' +
         '<div><div class="sec-h"><h2>Quick connect</h2><span class="mono">' + escapeHtml(endpoint) + '</span></div>' +
-          '<div class="panel"><div class="code-tabs"><button class="ctab active" data-action="connect-tab" data-connect-tab="cursor">Cursor</button>' +
-            '<button class="ctab" data-action="connect-tab" data-connect-tab="claude">Claude Desktop</button>' +
-            '<button class="ctab" data-action="connect-tab" data-connect-tab="grok">Grok Bot</button>' +
+          '<div class="panel"><div class="code-tabs"><button class="ctab active" data-action="connect-tab" data-connect-tab="streamable-http">Streamable HTTP</button>' +
+            '<button class="ctab" data-action="connect-tab" data-connect-tab="sse">Legacy SSE</button>' +
             '<button class="ctab" data-action="connect-tab" data-connect-tab="cli">CLI / npx</button></div>' +
             '<div id="agents-code">' + agentsCodeBlock(status) + '</div>' +
             '<div class="code-foot"><span>Shared endpoint across ' + (status.accounts || allAccounts.length) + ' linked WhatsApp numbers</span>' +
             '<button class="btn" type="button" data-action="copy-mcp-json" style="height:24px;font-size:10.5px">Copy JSON</button></div></div></div>' +
-        '<div><div class="sec-h"><h2>Connected clients</h2><span>Last heartbeat &lt; 10s</span></div><div class="panel">' +
-          '<div class="client-row"><div class="client-ic">CR</div><div class="client-info"><strong>Cursor IDE</strong><span class="mono">HTTP · 48 calls today · 11ms avg</span></div><span class="live-badge"><i></i>Active</span></div>' +
-          '<div class="client-row"><div class="client-ic">GB</div><div class="client-info"><strong>Grok Bot</strong><span class="mono">HTTP · 19 calls today · 14ms avg</span></div><span class="live-badge"><i></i>Active</span></div>' +
-          '<div class="client-row"><div class="client-ic">CD</div><div class="client-info"><strong>Claude Desktop</strong><span class="mono">SSE · Idle 2h ago</span></div><span class="badge">Idle</span></div>' +
+        '<div><div class="sec-h"><h2>MCP event subscriptions</h2><span>Live count</span></div><div class="panel">' +
+          '<div class="client-row"><div class="client-ic">MCP</div><div class="client-info"><strong>Push subscribers</strong><span class="mono">Active event subscriptions</span></div><span class="badge">' + status.client_count + ' active</span></div>' +
         '</div></div>' +
         '<div><div class="sec-h"><h2>Permission guardrails</h2><span>Enforced locally before execution</span></div><div class="panel">' +
           permissionRow('Read contacts &amp; message history', 'SQLite read-only index across linked accounts', true) +
@@ -2245,7 +2242,7 @@ function agentsCallsHtml() {
     '<div class="call-body mono"><span class="k">args:</span> { recipient: <span class="g">"Contact Name"</span>, text: <span class="g">"Following up on the updated deck."</span> }<br><span class="k">status:</span> <span class="g">"pending_approval"</span></div>' +
     '<div class="call-actions"><span>Direct sends can be gated with OUTBOUND_CONFIRMATION=required</span><div class="call-btns"><button class="btn-deny" type="button" data-action="edit-call-draft">Edit</button><button class="btn-approve" type="button" data-action="approve-call-draft">Approve &amp; Send ↵</button></div></div></div>' +
     '<div class="call-card"><div class="call-head"><span class="call-tool mono">semantic_search</span><span class="call-client">Example flow</span><span class="call-lat mono">read scope</span><span class="call-st ok">Indexed</span></div>' +
-    '<div class="call-body mono"><span class="k">args:</span> { query: <span class="g">"project deadline next week"</span>, limit: 10 }<br><span class="k">engine:</span> <span class="g">"hash-ngram-v1 (offline) or openai-compatible"</span></div></div>' +
+    '<div class="call-body mono"><span class="k">args:</span> { query: <span class="g">"project deadline next week"</span>, limit: 10 }<br><span class="k">engine:</span> <span class="g">"hash-ngram-v1 (offline) or compatible remote embeddings"</span></div></div>' +
     '<div class="call-card"><div class="call-head"><span class="call-tool mono">get_writing_brief</span><span class="call-client">Example flow</span><span class="call-lat mono">read scope</span><span class="call-st ok">Style DNA</span></div>' +
     '<div class="call-body mono"><span class="k">args:</span> { identifier: <span class="g">"Contact Name"</span>, recent_limit: 20 }<br><span class="k">returns:</span> { profile, writing_checklist, sample_replies, recent_human_edits }</div></div>' +
     '<div class="call-card"><div class="call-head"><span class="call-tool mono">get_inbox</span><span class="call-client">Example flow</span><span class="call-lat mono">read scope</span><span class="call-st ok">Live queue</span></div>' +
@@ -2568,7 +2565,7 @@ async function onViewClick(event) {
   }
   if (action === 'copy-mcp-json') {
     const endpoint = (mcpStatus && mcpStatus.endpoint) || (window.location.origin + '/mcp');
-    const json = JSON.stringify({ mcpServers: { 'whatsapp-crm': { url: endpoint, headers: { Authorization: 'Bearer wa_live_••••••••' } } } }, null, 2);
+    const json = JSON.stringify({ mcpServers: { relaydesk: { url: endpoint, headers: { Authorization: 'Bearer YOUR_SCOPED_API_KEY' } } } }, null, 2);
     copyText(json, 'Copied MCP config');
     return;
   }
@@ -2644,7 +2641,7 @@ function commandActionItems() {
   const name = top ? formatFallbackName(top) : 'contact';
   return [
     { kind: 'draft', label: 'Draft WhatsApp reply to ' + name, meta: 'draft_followup', desc: 'Use the latest message and the contact’s Writing Style DNA' },
-    { kind: 'context', label: 'Send search context to Cursor / Grok Bot', meta: 'mcp://context', desc: 'Copy matched thread snippets as structured JSON' },
+    { kind: 'context', label: 'Send search context to an MCP client', meta: 'mcp://context', desc: 'Copy matched thread snippets as structured JSON' },
     { kind: 'json', label: 'Copy matched thread snippets as structured JSON', meta: 'clipboard', desc: 'Same payload the MCP search tool returns' },
   ];
 }
@@ -2885,7 +2882,7 @@ async function executeCommandItem(entry, index) {
         message: row.text,
         timestamp: new Date(Number(row.timestamp)).toISOString(),
       }));
-      copyText(JSON.stringify(payload, null, 2), kind === 'json' ? 'Copied matched snippets' : 'Copied context for Cursor / Grok Bot');
+      copyText(JSON.stringify(payload, null, 2), kind === 'json' ? 'Copied matched snippets' : 'Copied context for an MCP client');
       return;
     }
     closeCommandPalette();

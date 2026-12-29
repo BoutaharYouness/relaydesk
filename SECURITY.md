@@ -55,7 +55,7 @@ RelayDesk is designed for self-hosted deployments:
 1. Terminate TLS at a reverse proxy (Caddy, Nginx, Traefik, Cloudflare Tunnel) and set `PUBLIC_URL=https://...`.
 2. Use scoped `API_KEYS` instead of a single shared `API_KEY`.
 3. Set a strong dedicated `CRM_PASSWORD` (16+ random characters).
-4. Set `OUTBOUND_CONFIRMATION=required` for AI agents that should not send autonomously.
+4. Set `OUTBOUND_CONFIRMATION=required` when connected clients must not send without human approval.
 5. Set `WEBHOOK_ALLOW_PRIVATE_IPS=false` if webhook URLs are configured by untrusted operators.
 6. Restrict `CORS_ORIGIN` (leave empty for same-origin only).
 7. Keep `STORAGE_DIR` encrypted at rest and schedule regular backups via `relaydesk backup`.

@@ -2,8 +2,8 @@
 
 Older versions tracked one free-text `task` on `chat_workflow` per chat. Thread
 tasks add a proper `chat_tasks` table with **multiple tasks per conversation**,
-optional due dates, assignee labels and open/done/cancelled lifecycle, so an
-agent can manage real follow-ups without overwriting a single note.
+optional due dates, assignee labels and open/done/cancelled lifecycle, so a
+client can manage real follow-ups without overwriting a single note.
 
 The legacy `chat_workflow.task` field still works (`update_chat_workflow`); it
 is independent of thread tasks.
@@ -19,7 +19,7 @@ is independent of thread tasks.
 | `chat_jid`, `chat_name` | Conversation the task belongs to (`chat_name` keeps the user-facing name used at creation) |
 | `title`, `notes` | Task text and optional details |
 | `due_at` | Optional epoch ms |
-| `assigned_to` | Optional label (person or agent name); not tied to auth identities |
+| `assigned_to` | Optional label (person or client name); not tied to auth identities |
 | `status` | `open`, `done` or `cancelled` |
 | `created_by` | Auth label of the key that created it |
 | `created_at`, `updated_at`, `completed_at` | Timestamps |

@@ -6,7 +6,7 @@ import { errorToolResult, jsonToolResult, type McpToolContext } from '../formatt
 export function registerAnalyticsTools(server: McpServer, ctx: McpToolContext): void {
   server.tool(
     'get_analytics',
-    'Returns operational and conversation analytics for a period: message counts (daily, UTC buckets), first-response times (average/median/p90, response rate), chat activity (awaiting reply, stale 7/30 days, unread), busiest chats, profile AI-refresh queue, outbox/draft/reminder counts, health snapshot history and insights.',
+    'Returns operational and conversation analytics for a period: message counts (daily, UTC buckets), first-response times (average/median/p90, response rate), chat activity (awaiting reply, stale 7/30 days, unread), busiest chats, profile refresh queue, outbox/draft/reminder counts, health snapshot history and insights.',
     {
       days: z
         .number()

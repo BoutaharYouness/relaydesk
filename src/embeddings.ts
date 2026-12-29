@@ -6,10 +6,10 @@
  * into a fixed vector and L2-normalized. No model download or network access is
  * required; it captures lexical and morphological similarity.
  *
- * Optional: any OpenAI-compatible `/embeddings` endpoint (OpenAI, Ollama's
- * `/v1/embeddings`, LM Studio, vLLM, ...) via EMBEDDINGS_PROVIDER=openai,
- * EMBEDDINGS_BASE_URL, EMBEDDINGS_MODEL and EMBEDDINGS_API_KEY. Embeddings from
- * different model ids are stored separately and never compared with each other.
+ * Optional: a remote service with a compatible `/embeddings` endpoint, using
+ * EMBEDDINGS_PROVIDER=remote, EMBEDDINGS_BASE_URL, EMBEDDINGS_MODEL and
+ * EMBEDDINGS_API_KEY. Embeddings from different model ids are stored separately
+ * and never compared with each other.
  */
 
 export type EmbeddingProvider = 'hash' | 'openai';
@@ -40,6 +40,7 @@ export function getEmbeddingConfig(): EmbeddingConfig {
     'openai-compatible',
     'openai_compatible',
     'ollama',
+    'remote',
   ].includes(raw)
     ? 'openai'
     : 'hash';

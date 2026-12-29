@@ -1,11 +1,11 @@
 # Events, MCP push subscriptions and webhooks
 
-WhatsApp MCP emits application events for messages, drafts, outbox delivery,
+RelayDesk emits application events for messages, drafts, outbox delivery,
 reminders, profile updates and accounts. Events drive two integrations:
 
 1. **MCP push subscriptions** — the server pushes matching events to a
    connected MCP session as standard `notifications/message` logging
-   notifications, so an agent does not have to poll `wait_for_messages`.
+   notifications, so an MCP client does not have to poll `wait_for_messages`.
 2. **Signed HTTP webhooks** — admin-configured endpoints receive a JSON `POST`
    per matching event with an HMAC-SHA256 signature and automatic retries.
 
@@ -34,7 +34,7 @@ one, and no events are pushed to a session until it calls `subscribe_events`.
 | `task.updated` | A task is edited (not a transition to done) | account / chat JID | `task_id`, `title`, `status`, `due_at`, `assigned_to`, `previous_status` |
 | `task.completed` | A task moves to `done` | account / chat JID | `task_id`, `title`, `status`, `due_at`, `assigned_to`, `previous_status` |
 | `task.deleted` | A task is deleted | account / chat JID | `task_id`, `title`, `status` |
-| `profile.updated` | A contact/group profile was updated or rebuilt | account / profile JID | profile payload (`jid`, `account_id`, `needs_ai_refresh`, ...) |
+| `profile.updated` | A contact/group profile was updated or rebuilt | account / profile JID | profile payload with identifiers, account and refresh state |
 | `account.updated` | A WhatsApp account connection state changed | account / `null` | status payload (`accountId`, `connected`, `state`, ...) |
 | `automation.triggered` | An automation rule matched a message event | account / chat JID | `rule_id`, `rule_name`, `event_id`, `trigger`, `event_key`, `actions` (`[{type, status, detail?}]`) |
 
@@ -46,11 +46,11 @@ Envelope delivered to both push subscribers and webhooks:
   "type": "message.received",
   "timestamp": 1767000000000,
   "account_id": "default",
-  "chat_jid": "15551234567@s.whatsapp.net",
+  "chat_jid": "15555550100@s.whatsapp.net",
   "data": {
     "account_id": "default",
     "message_id": "ABCDEF123456",
-    "sender_jid": "15551234567@s.whatsapp.net",
+    "sender_jid": "15555550100@s.whatsapp.net",
     "sender_name": "Maya",
     "text": "Are we still on for tomorrow?",
     "timestamp": 1767000000000,
@@ -88,7 +88,7 @@ Behaviour:
 - Matching events are sent via `server.sendLoggingMessage`:
   - `method`: `notifications/message`
   - `params.level`: `"info"`
-  - `params.logger`: `"whatsapp-mcp"`
+  - `params.logger`: `"relaydesk"`
   - `params.data`: `{ "event": "whatsapp_event", ...eventEnvelope }`
 - Delivery is best-effort; if a send fails the subscription is dropped rather
   than retried. Use webhooks for durable, retried delivery.
@@ -104,10 +104,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { LoggingMessageNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 
-const client = new Client({ name: 'my-agent', version: '1.0.0' });
+const client = new Client({ name: 'my-client', version: '1.0.0' });
 client.setNotificationHandler(LoggingMessageNotificationSchema, (notification) => {
   const params = notification.params;
-  if (params.logger !== 'whatsapp-mcp') return;
+  if (params.logger !== 'relaydesk') return;
   const push = params.data as { event: string; type: string; account_id: string | null; chat_jid: string | null; data: Record<string, unknown> };
   if (push.event !== 'whatsapp_event') return;
   console.log('WhatsApp event:', push.type, push.chat_jid, push.data);
@@ -154,7 +154,7 @@ Validation:
   `Authorization: Bearer <token>`; it is never logged or returned (only
   `has_bearer_token: true/false`).
 - `account_ids` is an optional allowlist of WhatsApp account ids (for example
-  `default`, `old-indo`, `new-indo`, `swiss-work`). When set, an event is
+  `default`, `personal`, `work`). When set, an event is
   queued/delivered only if its `account_id` is non-empty and listed; events
   with a missing or unknown account are never delivered. Omit it, pass `null`
   or `[]` to allow every account. Existing endpoints migrated from earlier
@@ -167,7 +167,7 @@ Validation:
 ```http
 POST /your/hook HTTP/1.1
 Content-Type: application/json
-User-Agent: whatsapp-mcp-webhooks/1.0
+User-Agent: relaydesk-webhooks/1.0
 X-Webhook-Id: whd_...
 X-Webhook-Event: message.received
 X-Webhook-Timestamp: 1767000000
@@ -198,7 +198,7 @@ app.post('/hook', express.raw({ type: 'application/json' }), (req, res) => {
   const timestamp = String(req.headers['x-webhook-timestamp'] || '');
   const raw = req.body.toString('utf8');
   const expected = 'sha256=' + crypto
-    .createHmac('sha256', process.env.WHATSAPP_WEBHOOK_SECRET!)
+    .createHmac('sha256', process.env.RELAYDESK_WEBHOOK_SECRET!)
     .update(`${timestamp}.${raw}`)
     .digest('hex');
   const provided = String(req.headers['x-webhook-signature'] || '');
@@ -249,7 +249,7 @@ app.post('/hook', express.raw({ type: 'application/json' }), (req, res) => {
 - Endpoint URLs are operator-configured (admin scope). The server does **not**
   block private/internal addresses, so treat webhook creation as equivalent to
   letting an admin make the server POST to arbitrary URLs. Do not grant the
-  admin scope to untrusted agents.
+  admin scope to untrusted clients.
 - Secrets are stored in the SQLite database (`webhook_endpoints.secret`) and
   returned only at creation; protect `STORAGE_DIR` and backups accordingly.
 - Bearer tokens are stored alongside the secret in

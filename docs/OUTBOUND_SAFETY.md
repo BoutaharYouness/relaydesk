@@ -1,6 +1,6 @@
 # Outbound safety controls
 
-Sending is the riskiest capability in a WhatsApp MCP server. This first pass
+Outbound sending is one of RelayDesk's highest-risk capabilities. This guide
 adds persistent opt-outs, an audit trail, and delivery-state reporting to the
 outbound path.
 
@@ -10,7 +10,7 @@ Use the `set_outbound_opt_out` tool with a contact name, phone number or JID:
 
 ```json
 {
-  "recipient": "+436701234567",
+  "recipient": "+15555550100",
   "opted_out": true,
   "reason": "asked not to be contacted"
 }

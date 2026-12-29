@@ -305,7 +305,7 @@ MANDATORY WORKFLOW RULES:
 
 2. AUTOMATIC PROFILE MAINTENANCE AFTER READING MESSAGES:
    - Whenever you read messages via \`get_chat_history\` or \`get_unread_messages\`, check the attached \`contact_profile\`.
-   - If \`needs_ai_refresh\` is true (or if \`relationship\`, \`bio_and_facts\`, or \`writing_guidelines\` are empty/outdated based on newly read messages), call \`update_contact_profile\` to enrich and update the profile.
+   - If a contact profile is pending refresh (or if \`relationship\`, \`bio_and_facts\`, or \`writing_guidelines\` are empty/outdated based on newly read messages), call \`update_contact_profile\` to enrich and update the profile.
    - Write profile metadata (\`bio_and_facts\`, \`relationship\`, \`communication_style\`, \`writing_guidelines\`) in English while recording the contact's \`preferred_languages\`.
    - Never pass \`allow_overwrite_pinned: true\` unless the user explicitly asks to edit pinned notes or pinned labels.
    - Extract shared bank accounts, addresses, emails, phone numbers, IDs, or key links into \`shared_details\`.
@@ -337,14 +337,14 @@ MANDATORY WORKFLOW RULES:
 
 8. THREAD TASKS AND ANALYTICS:
    - \`create_task\` attaches a task to a chat (multiple tasks per chat, optional due date/assignee); use \`list_tasks\` (default active/open, overdue first), \`update_task\`, \`complete_task\` and \`delete_task\`. \`get_inbox\` includes \`open_tasks\`, \`open_tasks_count\` and \`overdue_tasks_count\`.
-   - \`get_analytics\` summarizes message volume by day, first-response times, awaiting/stale chats, busiest chats, profile AI-refresh queue, outbox/draft/reminder counts and health-snapshot history for a period.
+   - \`get_analytics\` summarizes message volume by day, first-response times, awaiting/stale chats, busiest chats, profile refresh queue, outbox/draft/reminder counts and health-snapshot history for a period.
 
 9. AUTOMATION RULES:
    - Admin keys can create event-driven rules with \`create_automation_rule\`: triggers \`message_received\` or \`message_sent\`; AND conditions \`text_contains\`, \`text_matches\`, \`chat_jid\`/\`chat_contains\`, \`sender_jid\`/\`sender_contains\`, \`is_group\`, \`has_media\`; actions \`set_workflow_task\`, \`pin_chat\`, \`mute_chat\`, \`snooze_chat\`, \`add_profile_tag\`, \`create_reminder\`.
    - Rules never send WhatsApp messages and never run automatically on historical messages. Use \`test_automation_rule\` to dry-run, \`list_automation_runs\` to audit, and \`update_automation_rule\` to disable instead of deleting.
 
 10. SEMANTIC MEMORY:
-   - \`semantic_search\` finds messages and saved conversation memories that sound like a natural-language query (for example "complaint about a late delivery") when exact keywords are unknown. Default embeddings are offline hashed n-gram vectors; an OpenAI-compatible endpoint can be configured by the operator. Use \`min_score\` to tune precision, \`kinds\` to search messages or memories only, and \`chat\`/\`account\` to scope results.
+   - \`semantic_search\` finds messages and saved conversation memories that sound like a natural-language query (for example "complaint about a late delivery") when exact keywords are unknown. Default embeddings are offline hashed n-gram vectors; a compatible remote endpoint can be configured by the operator. Use \`min_score\` to tune precision, \`kinds\` to search messages or memories only, and \`chat\`/\`account\` to scope results.
    - Each search auto-indexes up to 200 recent unindexed items. If \`remaining_messages\`/\`remaining_memories\` are non-zero, call \`index_semantic_memory\` (draft scope) to backfill. Conversation summaries remain available via \`get_conversation_digest\`.
 
 11. RESOURCES, PROMPTS AND GROUP METADATA:

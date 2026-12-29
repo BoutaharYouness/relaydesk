@@ -1,6 +1,6 @@
-# Project Analysis — Upstream `whatsapp-mcp` v2.2.0
+# RelayDesk Project Analysis — Initial Baseline
 
-This document records the source-code audit performed before transforming the cloned repository (`https://github.com/leonhelfinger/whatsapp-mcp`, v2.2.0, MIT License) into **RelayDesk**.
+This historical document records the initial source-code audit used to plan RelayDesk's first release. The source project's MIT attribution is preserved in [`NOTICE.md`](NOTICE.md) and [`LICENSE`](LICENSE).
 
 ## 1. Repository Inventory
 
@@ -40,7 +40,7 @@ This document records the source-code audit performed before transforming the cl
 ## 4. Bugs, Misleading Claims & Security Findings Identified
 
 1. **Fake pairing code on `/qr` (`src/routes/qr.ts`)**: `pairingCode(qr)` generated a deterministic FNV-like hash string and displayed it as `"Or enter pairing code"`. This is not a real WhatsApp pairing code and actively misleads users.
-2. **False Whisper.cpp claims (`src/routes/qr.ts` & `public/app.js`)**: Both the QR page and the CRM UI advertised `"Whisper.cpp"`, `"Voice notes (Whisper)"`, and `"transcribing recent voice notes"`, even though no speech-to-text engine exists in this repository.
+2. **Unsupported transcription claims (`src/routes/qr.ts` & `public/app.js`)**: Both the QR page and the CRM UI advertised voice transcription even though no speech-to-text engine exists in this repository.
 3. **False database encryption claim (`src/routes/qr.ts`)**: The QR page claimed `"encrypted local SQLite store"`. The app uses plain `better-sqlite3` WAL SQLite files; encryption at rest is the operator's filesystem responsibility.
 4. **Raw QR payload leak on account mutations (`src/routes/accounts.ts`)**: While `GET /api/accounts` stripped `qrCode` via `presentAccountStatus()`, `POST /api/accounts`, `PUT /api/accounts/:id`, and `POST /api/accounts/:id/reconnect` returned the raw `status` object.
 5. **Missing HTTP security headers (`src/server.ts`)**: No `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, or HTTPS-only `Strict-Transport-Security`.

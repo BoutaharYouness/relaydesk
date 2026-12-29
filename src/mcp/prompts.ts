@@ -5,7 +5,7 @@ import { z } from 'zod';
 export const MCP_PROMPT_COUNT = 4;
 
 /**
- * Registers reusable MCP workflow prompts that guide AI clients through
+ * Registers reusable MCP workflow prompts that guide clients through
  * RelayDesk's contact-intelligence and inbox workflows.
  */
 export function registerRelayDeskPrompts(server: McpServer): void {

@@ -1,8 +1,8 @@
 # Releasing
 
 Releases use **Semantic Versioning** (`vMAJOR.MINOR.PATCH`). The version in
-`package.json` is the source of truth and must match the Git tag. There are no
-npm releases.
+`package.json` is the source of truth and must match the Git tag. Releases are
+published from the repository; no npm package is published.
 
 ## Checklist
 
@@ -14,56 +14,23 @@ npm releases.
    ```bash
    git switch main
    git pull --ff-only
-   git tag -a v2.0.1 -m "WhatsApp MCP v2.0.1"
-   git push origin v2.0.1
+   git tag -a v1.0.0 -m "RelayDesk v1.0.0"
+   git push origin v1.0.0
    ```
 
-4. The `Release` workflow runs the CI workflow (Node 20/22 test matrix,
-   coverage report, Docker Compose smoke test), verifies that the tag matches
-   `package.json`, builds `linux/amd64` + `linux/arm64` images, pushes them to
-   GHCR and creates the GitHub Release with generated notes.
-5. Check the workflow run and the resulting release page.
-
-## Container tags
-
-For a stable tag such as `v2.0.1`, the workflow publishes:
-
-```text
-relaydesk:1.0.0
-relaydesk:1.0
-relaydesk:1
-relaydesk:latest
-```
-
-Use a full version or digest in production. `latest` is provided for
-convenience and is not generated for pre-release tags. The workflow also
-publishes BuildKit SBOM and provenance attestations.
-
-## Pulling the image
-
-```bash
-WHATSAPP_MCP_VERSION=2.2.0 docker compose pull
-WHATSAPP_MCP_VERSION=2.2.0 docker compose up -d --no-build
-```
-
-For a digest-pinned deployment:
-
-```bash
-docker pull ghcr.io/BoutaharYouness/relaydesk@sha256:<digest>
-```
-
-Set the full reference in an override file or change `image:` in
-`docker-compose.yml`.
+4. Confirm the CI workflow passes for the tagged commit. The repository does
+   not currently publish container images or create releases automatically;
+   publish release notes and container artifacts only when those workflows
+   have been configured and verified.
+5. Check the tag and release notes on the repository page.
 
 ## npm
 
-`package.json` is marked `"private": true`. This is an application, not an
-npm library, and the unscoped `whatsapp-mcp` name is already used by an
-unrelated package. Do not run `npm publish`.
+`package.json` is marked `"private": true`. RelayDesk is an application, not
+an npm library. Do not run `npm publish`.
 
 ## If a release is wrong
 
-Do not move a published tag. Keep the image immutable and publish a patch
-release, or mark the GitHub Release as a pre-release and document the issue in
-the changelog. If a tag is retagged before publication, coordinate any rerun
-manually.
+Do not move a published tag. Publish a patch release, or mark the GitHub
+Release as a pre-release and document the issue in the changelog. If a tag is
+retagged before publication, coordinate any rerun manually.

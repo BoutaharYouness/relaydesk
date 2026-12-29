@@ -34,7 +34,7 @@ The response has this shape:
     {
       "id": "ABCDEF123456",
       "account_id": "default",
-      "chat_jid": "15551234567@s.whatsapp.net",
+      "chat_jid": "15555550100@s.whatsapp.net",
       "text": "Are we still on for tomorrow?",
       "from_me": false
     }

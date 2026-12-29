@@ -1,6 +1,6 @@
 # Installation
 
-WhatsApp MCP runs either as a Docker Compose stack (recommended) or directly
+RelayDesk runs either as a Docker Compose stack (recommended) or directly
 with Node.js 20/22. The installer generates scoped API keys and a browser
 password, starts the service, waits for health and runs the smoke test.
 
@@ -33,7 +33,7 @@ It will:
      `docker compose up -d --build`;
    - **Node.js** (`--node`, or auto when Docker is unavailable):
      `npm ci` when needed, `npm run build`, then start `dist/index.js`
-     detached; logs go to `data/logs/server.log`, PID in `.whatsapp-mcp.pid`.
+     detached; logs go to `data/logs/server.log`, PID in `.relaydesk.pid`.
 4. Wait for `GET /health` and run `scripts/smoke.mjs` with the operator key.
 
 Options:
@@ -53,7 +53,6 @@ Options:
 After it succeeds:
 
 ```bash
-grep -E '^(API_KEYS|CRM_PASSWORD)=' .env   # credentials (keep secret)
 open http://localhost:8080/profiles         # sign in with CRM_PASSWORD, pair a number
 ```
 
@@ -65,7 +64,7 @@ MCP clients connect to `http://localhost:8080/mcp` with
 
 ```bash
 git clone https://github.com/BoutaharYouness/relaydesk.git
-cd whatsapp-mcp
+cd relaydesk
 node scripts/install.mjs --compose
 ```
 
@@ -93,18 +92,6 @@ sudo chown -R 1000:1000 data
 The default image does not include ffmpeg. For `view_media` audio → MP3
 conversion, build with `INSTALL_FFMPEG=true docker compose up -d --build`.
 
-## Prebuilt GHCR image
-
-Tagged releases publish multi-arch images (`linux/amd64`, `linux/arm64`):
-
-```bash
-docker compose up -d --build
-WHATSAPP_MCP_VERSION=2.2.0 docker compose up -d --no-build
-```
-
-Pin a release tag (or digest) for production. See
-[`RELEASING.md`](RELEASING.md) and the GitHub Releases page.
-
 ## Manual Node.js
 
 Requires Node.js 20 or 22 and a C++ toolchain for `better-sqlite3`.
@@ -123,7 +110,7 @@ SKIP_WHATSAPP_INIT=true npm run dev
 ```
 
 Stop a background Node install started by the wizard with
-`kill "$(cat .whatsapp-mcp.pid)"` (or use a process manager/service for
+`kill "$(cat .relaydesk.pid)"` (or use a process manager/service for
 long-running production; see [`deploy/README.md`](../deploy/README.md)).
 
 ## Verify and operate
@@ -134,19 +121,17 @@ node scripts/smoke.mjs --base-url http://127.0.0.1:8080 --api-key "$OPERATOR_KEY
 ```
 
 - Health diagnostics/alerts: [`MONITORING.md`](MONITORING.md)
-- Backups, restore, uptime probe: [`BACKUPS.md`](BACKUPS.md)
+- Backups, restore, and health checks: [`BACKUPS.md`](BACKUPS.md)
 - Unattended Linux/systemd deploy + auto-deploy/watchdog:
   [`deploy/README.md`](../deploy/README.md)
 - Read-only seeded showcase: [`DEMO_MODE.md`](DEMO_MODE.md) (`npm run demo`)
 
 ## Updating
 
-- **Docker Compose (prebuilt image):** set `WHATSAPP_MCP_VERSION` to the new
-  release, `docker compose pull`, `docker compose up -d --no-build`.
-- **Docker Compose (local build):** `git pull && docker compose up -d --build`.
+- **Docker Compose:** `git pull --ff-only && docker compose up -d --build`.
 - **Node.js:** `git pull && npm ci && npm run build`, then restart. The
   installer's detached process can be restarted with
-  `kill "$(cat .whatsapp-mcp.pid)" && node scripts/install.mjs --node`
+  `kill "$(cat .relaydesk.pid)" && node scripts/install.mjs --node`
   (or just run `npm start`).
 
 Database migrations run automatically on startup; the deploy scripts take a

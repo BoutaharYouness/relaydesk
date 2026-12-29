@@ -1,7 +1,7 @@
 # Inbox workflow
 
 The inbox workflow is a small amount of per-chat state on top of existing
-unread counts. It does not replace the CRM UI; it gives MCP agents the same
+unread counts. It does not replace the CRM UI; it gives MCP clients the same
 kind of triage helpers a person would use.
 
 ## `get_inbox`
@@ -46,7 +46,7 @@ Example:
 
 Sets `is_read = 1` for all unread incoming messages in the chat and clears the
 local unread count. This is **local state only**: it does not send read
-receipts to WhatsApp. Use it when an agent has handled the thread and should
+receipts to WhatsApp. Use it when a client has handled the thread and should
 not see it again in `get_unread_messages`.
 
 ## Storage and limits

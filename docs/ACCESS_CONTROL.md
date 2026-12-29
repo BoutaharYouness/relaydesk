@@ -1,6 +1,6 @@
 # Scoped API keys and access control
 
-WhatsApp MCP can be exposed to several agents or people at once. Instead of
+RelayDesk can be exposed to several clients or people at once. Instead of
 sharing one all-powerful `API_KEY`, give each client its own labelled key with
 only the scopes it needs.
 
@@ -37,8 +37,8 @@ Scopes are hierarchical, so a higher scope includes the lower ones:
 
 | Scope | Includes | Use it for |
 | :--- | :--- | :--- |
-| `read` | — | Research/recall agents and dashboards: reading chats, profiles, media, inbox, analytics, tasks, drafts, outbox, reminders, semantic search and audit logs; subscribing to MCP push events |
-| `draft` | `read` | Agents that update profiles/notes/workflow, create or edit outbound drafts, manage reminders and thread tasks, build semantic indexes, but never send |
+| `read` | — | Read-only clients and dashboards: reading chats, profiles, media, inbox, analytics, tasks, drafts, outbox, reminders, semantic search and audit logs; subscribing to MCP push events |
+| `draft` | `read` | Clients that update profiles/notes/workflow, create or edit outbound drafts, manage reminders and thread tasks, build semantic indexes, but never send |
 | `send` | `read`, `draft` | The normal personal assistant: draft, confirm and send WhatsApp messages, media and reactions, schedule/retry outbox items, manage opt-outs |
 | `admin` | `read`, `draft`, `send` | Operators: history sync, CRM mutations, QR pairing, webhook management, automation rules, future key management |
 
@@ -118,7 +118,7 @@ key with at least `read`.
 Outbound audit entries now include `auth_label` (the label of the key or
 `crm-session` for browser actions). `list_outbound_audit` returns it. Drafts
 also record `created_by`; approvals record `approved_by`, and CRM approvals
-record `crm-session`. This lets you see which agent or person initiated,
+record `crm-session`. This lets you see which client or person initiated,
 edited or approved a send.
 
 ## Example deployment

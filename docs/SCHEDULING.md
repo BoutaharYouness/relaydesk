@@ -151,7 +151,7 @@ lost.
 
 ## Reminders
 
-Table: `reminders`. Reminders are local follow-up items for the agent or human;
+Table: `reminders`. Reminders are local follow-up items for MCP clients or people;
 the server does **not** send a WhatsApp message when one becomes due.
 
 | Tool | Scope | Purpose |
@@ -188,7 +188,7 @@ Schedule a message for tomorrow morning:
 
 ```json
 { "tool": "schedule_message", "arguments": {
-  "recipient_number": "+15551234567",
+  "recipient_number": "+15555550100",
   "text": "Good morning! Confirming our 10:00 call.",
   "send_at": "2026-01-16T08:30:00+01:00"
 }}

@@ -139,7 +139,7 @@ reminder → `automation.triggered` event → webhook/push consumers.
 - There is **no** send/auto-reply action. An automation cannot call
   `send_whatsapp_message`, send media, approve drafts or schedule outbox items.
 - Rules only mutate local workflow state, profile tags and reminders, and emit
-  events. Any outbound response still goes through the normal agent/draft/
+  events. Any outbound response still goes through the normal client/draft/
   confirmation/quiet-hours/outbox path.
 - `automation.triggered` events include message text and sender metadata; treat
   webhook endpoints as sensitive.

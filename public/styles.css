@@ -1,4 +1,4 @@
-/* WhatsApp MCP — UI synced from the updated Raylight screens.
+/* RelayDesk contact workspace styles.
    Light: #FAFAFA canvas, white surface, WhatsApp green #16A34A.
    Dark: #08090A canvas, #0F0F10 surface, #25D366 accent.
    Covers workspace, accounts, chat, follow-ups, command palette, pipeline,
@@ -828,7 +828,7 @@ h1{
 .m-nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);background:var(--surface);padding:8px 6px 12px;font-size:10px;color:var(--faint);text-align:center}
 .m-nav span.active{color:var(--accent-ink);font-weight:600}
 
-/* ---- dynamic states not shown on the static Raylight boards ---- */
+/* ---- dynamic states ---- */
 html, body { margin: 0; min-height: 100%; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
@@ -1202,7 +1202,7 @@ body.modal-open { overflow: hidden; }
   .accounts-modal, .brief-modal, .merge-modal { max-height: calc(100dvh - 24px); }
   .detail-edit-row { grid-template-columns: 1fr 1fr; }
 
-  /* follow-ups mobile follows Raylight screen 14 */
+  /* Follow-up layout on narrow screens. */
   .q-app { display: none; }
   .followup-mobile { display: flex; }
   .followup-mobile .m-nav { padding: 0; }

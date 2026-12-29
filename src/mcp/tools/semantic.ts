@@ -23,7 +23,7 @@ function resolveOptionalChat(chat: string | undefined, accountId: string | undef
 export function registerSemanticTools(server: McpServer, ctx: McpToolContext): void {
   server.tool(
     'semantic_search',
-    'Finds messages and saved conversation memories that sound like a natural-language query, using the configured embedding provider (default: offline local hashed n-gram embeddings; optionally an OpenAI-compatible endpoint). Auto-indexes up to 200 recent unindexed items per call; run index_semantic_memory to backfill the rest.',
+    'Finds messages and saved conversation memories that sound like a natural-language query, using the configured embedding provider (default: offline local hashed n-gram embeddings; optionally a compatible remote endpoint). Auto-indexes up to 200 recent unindexed items per call; run index_semantic_memory to backfill the rest.',
     {
       query: z.string().describe('What you are looking for, in natural language (max 2000 chars)'),
       limit: z.number().int().min(1).max(50).optional().default(10),

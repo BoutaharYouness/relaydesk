@@ -33,7 +33,7 @@ The server can send its own health warnings to WhatsApp through an already
 connected account. Set the destination(s) in the environment:
 
 ```bash
-ALERT_WHATSAPP_TO=+436701234567
+ALERT_WHATSAPP_TO=+15555550100
 ALERT_WHATSAPP_ACCOUNT=default
 INBOUND_SILENCE_ALERT_HOURS=24
 ALERT_CHECK_INTERVAL_MS=60000
@@ -56,20 +56,16 @@ the configured destination chat and use the account's own history.
 ## True outage alerts
 
 The bridge cannot send a WhatsApp message while its own host or service is
-down. For true uptime monitoring, add an external probe on `GET /health` (or
-the local `msui` watchdog) and let it alert through an independent channel —
-for example a WhatsApp Business Cloud API template message, or another
-WhatsApp account on a different device. The endpoint is intentionally cheap
-and returns 200 while the process is alive.
+down. For uptime monitoring, add an external probe on `GET /health` and send
+alerts through an independent channel, such as a separate WhatsApp account on
+another device. The endpoint is intentionally cheap and returns 200 while the
+process is alive.
 
 The service also logs the last connection event time, so after a recovery the
 `diagnostics.last_connection_event_at` value should be recent.
 
-The repo includes a GitHub-hosted probe in `.github/workflows/uptime.yml`:
-every 15 minutes it checks the public `/health` endpoint three times, opens or
-updates an uptime GitHub issue on failure and comments/closes it after
-recovery. Set the repository variable `HEALTH_URL` to use another endpoint.
-See `docs/BACKUPS.md` for the backup, restore and smoke-check commands.
+The repository does not currently include a GitHub-hosted uptime probe. See
+[`BACKUPS.md`](BACKUPS.md) for backup, restore and smoke-check commands.
 
 Authorized `/health` responses also include `outbox` counts (pending, sending,
 sent, failed, cancelled), the current number of due `reminders`, and the

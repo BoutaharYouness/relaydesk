@@ -1,13 +1,13 @@
 # Architecture — RelayDesk
 
-RelayDesk is a self-hosted, single-process Node.js + TypeScript service that bridges one or more WhatsApp Web multi-device sessions to AI agents over the Model Context Protocol (MCP), while providing a local-first contact intelligence CRM and operational REST API.
+RelayDesk is a self-hosted, single-process Node.js + TypeScript service that bridges one or more WhatsApp Web multi-device sessions to MCP clients over the Model Context Protocol, while providing a local-first contact intelligence CRM and operational REST API.
 
 ## High-Level System Architecture
 
 ```mermaid
 flowchart TB
   subgraph Clients["External Clients"]
-    MCP["MCP Clients (Claude Desktop, Cursor, custom agents)"]
+    MCP["MCP Clients (desktop and custom clients)"]
     Browser["Browser Operator (/profiles, /qr)"]
     WHReceiver["Webhook Receivers (HTTPS)"]
   end
@@ -94,7 +94,7 @@ flowchart TB
 1. Account-specific `WASocket` receives `messages.upsert`.
 2. `src/whatsapp/parser.ts` extracts text, media metadata, sender phone/JID, and raw payload.
 3. `src/db/messages.ts` inserts into `messages` with composite PK `(account_id, id)`; FTS5 triggers update `messages_fts`.
-4. `src/profiles/service.ts` increments `pending_new_messages` and marks `needs_ai_refresh`.
+4. `src/profiles/service.ts` increments the pending-message count and marks the profile for refresh.
 5. `src/events.ts` emits `message.received` to:
    - active `wait_for_messages` long-pollers,
    - MCP `notifications/message` push subscribers,
@@ -102,7 +102,7 @@ flowchart TB
    - `webhooks.ts` (HMAC-SHA256 signed delivery queue with backoff).
 
 ### Outbound Message with Safety Controls
-1. Agent calls `send_whatsapp_message` or `send_media` (requires `send` scope).
+1. An MCP client calls `send_whatsapp_message` or `send_media` (requires `send` scope).
 2. `outbound-controls.ts` verifies the recipient is not on `outbound_optouts`.
 3. If `OUTBOUND_CONFIRMATION=required`, a pending draft is created instead of sending (`status: "confirmation_required"`).
 4. If quiet hours are active (`quiet-hours.ts`), the message is queued in `outbound_outbox` until the window ends.

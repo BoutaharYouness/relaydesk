@@ -18,7 +18,7 @@ function searchableQuery(raw: string): string {
 }
 
 /**
- * Small search endpoint for the Raylight command palette. It wraps the same
+ * Small search endpoint for the RelayDesk command palette. It wraps the same
  * FTS5-backed search used by the MCP search_messages tool, but drops natural
  * language stop words so "who did I talk to about the hut week?" still finds
  * the matching messages.

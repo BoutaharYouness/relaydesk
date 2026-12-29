@@ -347,7 +347,7 @@ export function getAnalytics(options: AnalyticsOptions = {}) {
     );
   }
   if (profiles.needs_ai_refresh > 0) {
-    insights.push(`${profiles.needs_ai_refresh} profile(s) need an AI refresh.`);
+    insights.push(`${profiles.needs_ai_refresh} profile(s) are pending refresh.`);
   }
   if (outbox.failed > 0) {
     insights.push(`${outbox.failed} outbox delivery item(s) failed; inspect with list_outbox.`);

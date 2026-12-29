@@ -7,9 +7,8 @@ digest (`get_conversation_digest`).
 
 - **Offline by default:** local hashed n-gram embeddings (`hash-ngram-v1`,
   384 dimensions), deterministic, no model download, no network calls.
-- **Optional model embeddings:** set `EMBEDDINGS_PROVIDER=openai` to use any
-  OpenAI-compatible `/embeddings` endpoint (OpenAI, Ollama `/v1/embeddings`,
-  LM Studio, vLLM, ...).
+- **Optional remote embeddings:** configure a compatible `/embeddings`
+  endpoint for vector generation outside the local hash provider.
 - Vectors are stored in SQLite (`semantic_embeddings`) as Float32 BLOBs keyed by
   `(kind, ref_id, model)`.
 
@@ -38,22 +37,22 @@ Profiles, tasks, reminders, drafts and outbox items are not embedded.
 - Deterministic across runs and machines; model id `hash-ngram-v1`.
 - Empty/whitespace text yields a zero vector and is not indexed.
 
-### OpenAI-compatible embeddings
+### External embeddings endpoint
 
 ```bash
-EMBEDDINGS_PROVIDER=openai
-EMBEDDINGS_MODEL=text-embedding-3-small
-EMBEDDINGS_BASE_URL=https://api.openai.com/v1
-EMBEDDINGS_API_KEY=sk-...
+EMBEDDINGS_PROVIDER=remote
+EMBEDDINGS_MODEL=REPLACE_WITH_MODEL_ID
+EMBEDDINGS_BASE_URL=https://embeddings.example.com/v1
+EMBEDDINGS_API_KEY=REPLACE_WITH_ENDPOINT_KEY
 EMBEDDINGS_TIMEOUT_MS=15000
 ```
 
 - Requests `POST {BASE_URL}/embeddings` with `{model, input: [...]}` in batches
   of 32; expects the standard `{data: [{index, embedding: [...]}]}` response.
-- `EMBEDDINGS_BASE_URL` defaults to `https://api.openai.com/v1`;
-  `EMBEDDINGS_MODEL` defaults to `text-embedding-3-small`; the API key is
-  optional (for local endpoints); timeout 1–120 s (default 15 s).
-- Stored model id: `openai:<EMBEDDINGS_MODEL>`.
+- Configure `EMBEDDINGS_BASE_URL` and `EMBEDDINGS_MODEL` for the chosen
+  service. The endpoint key is optional for local services; timeout is 1–120 s
+  (default 15 s).
+- Stored model id includes the configured provider and model.
 - Dimension comes from the provider; different models are never compared.
 - Request failures throw the HTTP status/body (up to 300 chars). During
   `semantic_search` auto-indexing, a failed index pass is logged and the search
@@ -129,8 +128,8 @@ model, dimensions, indexed/eligible messages and memories, and remaining work.
 - Response includes `model`, `min_score`, `candidates`, `count`, `results`,
   `auto_index` and a `note` when no results are returned (empty index vs
   `min_score` too high).
-- Default `hash` similarities are lower than model-based ones; 0.08 is tuned for
-  the hash provider. For OpenAI-compatible models, try ~0.25–0.45.
+- Default `hash` similarities are lower than remote-provider ones; 0.08 is
+  tuned for the hash provider. Tune the threshold for each remote model.
 - No hybrid re-ranking, metadata boosting or cross-encoder; for exact keywords
   use `search_messages` (FTS5).
 
@@ -152,7 +151,7 @@ summaries. Existing tools remain the way to get structured summaries:
 - `get_inbox` — unread/awaiting-reply state, due reminders, open tasks;
 - `get_unread_messages` / `get_recent_messages_feed` — raw feeds.
 
-An agent can call `get_conversation_digest`, then `save_conversation_memory` for
+An MCP client can call `get_conversation_digest`, then `save_conversation_memory` for
 a durable note; that note becomes semantically searchable after indexing.
 
 ## Performance and limitations
@@ -178,7 +177,7 @@ node --import tsx --test tests/semantic-memory.test.ts
 ```
 
 Coverage: deterministic normalized hash embeddings, related/typo/unrelated
-ranking, OpenAI-compatible endpoint request/auth/batching/error handling,
+ranking, external endpoint request/auth/batching/error handling,
 indexing counts/hash-skip/remaining/stats, search ranking and thresholds,
 message/memory kind filters, chat/account filters, auto-indexing new messages,
 forced reindexing, MCP tools, REST search/status/index endpoints and scope

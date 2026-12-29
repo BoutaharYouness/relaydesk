@@ -147,9 +147,9 @@ export interface ContactProfile {
   is_group: boolean;
   /** Core category labels (e.g. Friend, Work, Family) */
   core_labels: string[];
-  /** Custom AI or user-added tags */
+  /** Custom or user-added tags */
   custom_tags: string[];
-  /** Locked/pinned labels that AI must never overwrite */
+  /** Locked/pinned labels that automated updates must never overwrite */
   pinned_labels: string[];
   /** Relationship & role (e.g. "Product designer and weekend climbing partner") */
   relationship: string | null;
@@ -163,7 +163,7 @@ export interface ContactProfile {
   ongoing_topics: string[];
   /** Explicit writing guidelines: Do's and Don'ts for seamless replies */
   writing_guidelines: string | null;
-  /** Locked/pinned manual notes that AI must never overwrite */
+  /** Locked/pinned manual notes that automated updates must never overwrite */
   pinned_notes: string | null;
   /** 3-5 real sample replies from you (from_me=1) to this contact */
   sample_replies: string[];
@@ -179,9 +179,9 @@ export interface ContactProfile {
   merged_jids: string[];
   /** Last message timestamp analyzed */
   last_analyzed_msg_ts: number;
-  /** Number of new meaningful messages since last AI update */
+  /** Number of new meaningful messages since the last profile refresh */
   pending_new_messages: number;
-  /** True when new meaningful messages arrived and external AI should refresh this profile */
+  /** True when new meaningful messages arrived and the profile should be refreshed */
   needs_ai_refresh: boolean;
   created_at: number;
   updated_at: number;

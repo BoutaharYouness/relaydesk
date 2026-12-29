@@ -725,7 +725,7 @@ function renderList() {
     if (profile.is_group) badges.push('<span class="badge group">Group</span>');
     for (const label of labels) badges.push('<span class="badge">' + escapeHtml(label) + '</span>');
     if (profile.needs_ai_refresh) {
-      badges.push('<span class="badge refresh" title="New messages are waiting for an external AI client to call update_contact_profile">Needs AI refresh</span>');
+      badges.push('<span class="badge refresh" title="New messages are waiting for an MCP client to refresh this profile">Refresh pending</span>');
     }
     return '<article class="contact' + (isSelected ? ' is-active' : '') + '" role="listitem" tabindex="0" ' +
       'data-jid="' + escapeHtml(profile.jid) + '" data-account="' + escapeHtml(accountId) + '" ' +
@@ -1962,8 +1962,8 @@ async function addNewAccount() {
 
 
 /* ========================================================================
-   Updated Raylight views: Follow-Up Queue, Relationship Pipeline,
-   MCP & AI Agents. These share the green token system and the same rail.
+   RelayDesk views: Follow-Up Queue, Relationship Pipeline,
+   MCP clients. These share the green token system and the same rail.
    ======================================================================== */
 
 let activeView = 'contacts';
@@ -2204,7 +2204,7 @@ function renderAgentsView() {
   const status = mcpStatus || { tool_count: 73, client_count: 0, endpoint: window.location.origin + '/mcp' };
   const endpoint = status.endpoint || (window.location.origin + '/mcp');
   root.innerHTML = '<div class="mcp-app">' + buildViewRail('agents') +
-    '<main class="mcp-main"><header class="topbar"><div class="topbar-l"><h1>MCP &amp; AI Agents</h1>' +
+    '<main class="mcp-main"><header class="topbar"><div class="topbar-l"><h1>MCP Clients</h1>' +
       '<span class="live-badge"><i></i>Server listening · ' + status.tool_count + ' tools · ' + status.client_count + ' clients</span></div>' +
       '<div class="topbar-r"><button class="btn ghost" type="button" data-action="rotate-token">Rotate token</button>' +
       '<button class="btn primary" type="button" data-action="test-tool-call">Test tool call ↵</button></div></header>' +
@@ -2224,7 +2224,7 @@ function renderAgentsView() {
         '</div></div>' +
         '<div><div class="sec-h"><h2>Permission guardrails</h2><span>Enforced locally before execution</span></div><div class="panel">' +
           permissionRow('Read contacts &amp; message history', 'SQLite read-only index across linked accounts', true) +
-          permissionRow('Semantic search', 'Local hashed n-gram or OpenAI-compatible embeddings', true) +
+          permissionRow('Semantic search', 'Local hashed n-gram or compatible remote embeddings', true) +
           permissionRow('Draft replies matching Writing Style DNA', 'Generates drafts without sending', true) +
           permissionRow('Require human approval before send', 'Pauses send_message for 1-click confirm', true) +
           permissionRow('Autonomous background send', 'Disabled for safety', false) +

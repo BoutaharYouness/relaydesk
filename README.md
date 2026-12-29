@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Independent, self-hosted, multi-account WhatsApp MCP gateway &amp; contact intelligence CRM for AI agents.</strong>
+  <strong>Independent, self-hosted, multi-account WhatsApp MCP gateway &amp; contact intelligence CRM.</strong>
 </p>
 
 <p align="center">
@@ -22,9 +22,9 @@
 
 ## 1. Introduction
 
-**RelayDesk** is a self-hosted Node.js + TypeScript gateway that connects one or more linked WhatsApp accounts to AI agents through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). It combines multi-account WhatsApp messaging with a local-first contact intelligence CRM, writing-style profiling, outbound safety controls, durable scheduling, event-driven automations, semantic memory, and signed webhooks — all behind a single HTTP endpoint.
+**RelayDesk** is a self-hosted Node.js + TypeScript gateway that connects one or more linked WhatsApp accounts to [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) clients. It combines multi-account WhatsApp messaging with a local-first contact intelligence CRM, writing-style profiling, outbound safety controls, durable scheduling, event-driven automations, semantic memory, and signed webhooks — all behind a single HTTP endpoint.
 
-> RelayDesk is an independent open-source project evolved from `leonhelfinger/whatsapp-mcp` v2.2.0 (MIT License). See [`NOTICE.md`](NOTICE.md) and Section 20 for full attribution. It is **not** affiliated with or endorsed by WhatsApp or Meta Platforms, Inc.
+> RelayDesk is not affiliated with or endorsed by WhatsApp or Meta Platforms, Inc. Third-party attribution is documented in [`NOTICE.md`](NOTICE.md), and copyright notices are preserved in [`LICENSE`](LICENSE).
 
 ## 2. Features
 
@@ -33,7 +33,7 @@
 - **73 MCP tools + Resources + Prompts**: Full tool coverage for messaging, groups (`get_group_info`), media, reactions, profiles, inbox triage, drafts, scheduling, reminders, tasks, analytics, automations, semantic search, push subscriptions, and webhooks — plus 6 MCP resources/templates and 4 reusable workflow prompts.
 - **Contact Intelligence CRM (`/profiles`)**: Zero-build responsive dashboard with Auth Wall, scrypt first-run password setup, writing-DNA style metrics, pinned notes/labels, follow-up queue, outbound approvals, pipeline, search, and local QR pairing (`/qr`).
 - **Outbound safety & durability**: Persistent opt-out list, audit trail with key attribution, optional human-approval draft mode (`OUTBOUND_CONFIRMATION=required`), quiet hours deferral, and SQLite-backed outbox retries with exponential backoff.
-- **Semantic memory**: Offline hashed n-gram vector embeddings (`hash-ngram-v1`) out of the box, or plug in any OpenAI-compatible `/embeddings` endpoint (OpenAI, Ollama, LM Studio, vLLM).
+- **Semantic memory**: Offline hashed n-gram vector embeddings (`hash-ngram-v1`) out of the box, or an optional compatible `/embeddings` endpoint.
 - **Local-first SQLite WAL + FTS5**: Composite `(account_id, id)` message keys, trigger-synced full-text search, online integrity-checked backups, and graceful shutdown.
 - **Production hardening**: Scoped API keys (`read` < `draft` < `send` < `admin`), session binding, HMAC-SHA256 `relaydesk_session` cookies, brute-force login lockout, HTTP security headers, explicit CORS header allowlist, per-IP rate limiting, log redaction, SSRF protection, and local SVG QR rendering.
 - **Read-only Demo Mode**: Run `npm run demo` to launch a synthetic seeded workspace with zero live WhatsApp connections and blocked mutations.
@@ -160,7 +160,7 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 | `WEBHOOKS_ENABLED` | `true` | Signed HTTP webhook dispatcher |
 | `WEBHOOK_ALLOW_PRIVATE_IPS` | `true` | Allow localhost/private webhook targets (cloud metadata is always blocked) |
 | `OUTBOUND_MEDIA_ALLOW_PRIVATE_IPS` | `false` | Block private/loopback IP fetches in `send_media` by default (SSRF protection) |
-| `EMBEDDINGS_PROVIDER` | `hash` | `hash` (offline hashed n-grams) or `openai` (OpenAI-compatible `/embeddings`) |
+| `EMBEDDINGS_PROVIDER` | `hash` | Offline hashed n-grams or an external `/embeddings` endpoint |
 | `SKIP_WHATSAPP_INIT` | `false` | Skip Baileys sockets for UI/API development |
 | `DEMO_MODE` | `false` | Read-only showcase mode with seeded synthetic data |
 | `LOG_LEVEL` | `warn` | Pino log level (`debug`, `info`, `warn`, `error`) |
@@ -174,7 +174,7 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 
 ## 10. MCP Client Integration
 
-### Streamable HTTP (Recommended — Claude Desktop, Claude Code, Cursor)
+### Streamable HTTP (Recommended)
 
 ```json
 {
@@ -298,7 +298,7 @@ See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for detailed logs and r
 
 - Always set `CRM_PASSWORD` and scoped `API_KEYS` before exposing RelayDesk beyond localhost.
 - Terminate TLS at a reverse proxy and set `PUBLIC_URL=https://...` so cookies gain `Secure` and HSTS is enabled.
-- Enable `OUTBOUND_CONFIRMATION=required` for autonomous AI agents.
+- Enable `OUTBOUND_CONFIRMATION=required` to require human approval before client-initiated sends.
 - **Storage note**: SQLite WAL files and Baileys auth keys in `STORAGE_DIR` are **not encrypted at rest** by RelayDesk. Protect the volume with OS/disk encryption and `chmod 700`.
 - Report vulnerabilities privately — see [`SECURITY.md`](SECURITY.md).
 
@@ -337,10 +337,11 @@ See [`ROADMAP.md`](ROADMAP.md) for implemented v1.0.0 capabilities and planned v
 - [`docs/BACKUPS.md`](docs/BACKUPS.md) — Backup & restore guide
 - [`docs/DEMO_MODE.md`](docs/DEMO_MODE.md) — Read-only demo showcase
 - [`docs/MONITORING.md`](docs/MONITORING.md) — Health diagnostics & alerts
+- [`docs/PROFILE_REFRESH.md`](docs/PROFILE_REFRESH.md) — Contact profile refresh lifecycle
 
 ## 20. License & Attribution
 
 Licensed under the [MIT License](LICENSE).
 
-- Copyright (c) 2026 RelayDesk Contributors
-- Upstream origin: `whatsapp-mcp` v2.2.0, Copyright (c) 2026 Leon Helfinger (MIT License). See [`NOTICE.md`](NOTICE.md) for full dependency attribution and trademark notices.
+- Copyright (c) 2026 RelayDesk Maintainer
+- See [`NOTICE.md`](NOTICE.md) for third-party attribution and trademark notices.

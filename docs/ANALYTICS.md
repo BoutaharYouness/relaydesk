@@ -1,7 +1,7 @@
 # Analytics and health snapshots
 
 `get_analytics` (MCP, `read` scope) and `GET /api/analytics` summarize a
-WhatsApp MCP workspace over a lookback period. All metrics are computed from
+RelayDesk workspace over a lookback period. All metrics are computed from
 local SQLite state: messages, chats, profiles, outbox, drafts, reminders and
 periodic health snapshots. Nothing is sent to third parties.
 
@@ -41,7 +41,6 @@ GET /api/analytics?days=30&account_id=default
   "busiest_chats": [
     { "account_id": "default", "chat_jid": "…", "chat_name": "Maya", "total": 6, "sent": 2, "received": 4, "last_active": "…" }
   ],
-  "profiles": { "total": 1, "groups": 0, "needs_ai_refresh": 1, "with_pending_messages": 1 },
   "outbox": { "pending": 1, "sending": 0, "sent": 0, "failed": 0, "cancelled": 0 },
   "drafts": { "pending": 1, "approved": 0, "failed": 0, "sent": 0 },
   "reminders": { "due": 1, "pending": 0, "done": 0, "satisfied": 0 },
@@ -55,7 +54,7 @@ GET /api/analytics?days=30&account_id=default
 ### Messages
 
 - `received` = stored messages with `from_me = 0` in the window; `sent` =
-  `from_me = 1`; counts include media messages and outbound agent/draft/outbox
+  `from_me = 1`; counts include media messages and outbound client/draft/outbox
   messages saved by the bridge.
 - `daily` sums to `total` for the same window.
 - Messages stored before the window are excluded from message totals and the
@@ -100,9 +99,10 @@ latest activity.
 
 ### Profiles
 
-Based on non-hidden `contact_profiles`: total, groups, `needs_ai_refresh`, and
-`with_pending_messages`. Profile rows are global (not account-scoped), so these
-counts are workspace-wide even when `account_id` is set.
+Analytics also reports contact-profile totals, group totals, profiles pending
+refresh, and profiles with pending messages. Profile rows are global (not
+account-scoped), so these counts are workspace-wide even when `account_id` is
+set.
 
 ### Outbox, drafts, reminders
 
@@ -142,7 +142,7 @@ example:
 - message volume for the period;
 - median first reply and response rate (or unanswered bursts);
 - chats awaiting reply and stale 30+ days;
-- profiles needing AI refresh;
+- profiles pending refresh;
 - failed outbox items, due reminders, pending drafts;
 - latest health snapshot account connectivity.
 

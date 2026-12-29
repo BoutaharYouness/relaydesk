@@ -103,7 +103,7 @@ Options:
   --help, -h            Show this help
 
 Generated credentials (scoped API_KEYS + CRM_PASSWORD) are written to .env
-with mode 600. Read them with: grep -E '^(API_KEYS|CRM_PASSWORD)=' .env
+with mode 600. Keep that file private and retrieve values only when needed.
 
 Docs: docs/INSTALL.md, docs/ACCESS_CONTROL.md, docs/DEMO_MODE.md`);
 }
@@ -231,7 +231,7 @@ async function main() {
   const envExamplePath = path.join(dir, '.env.example');
   const envPath = path.join(dir, '.env');
   if (!fs.existsSync(envExamplePath)) {
-    console.error(`Could not find ${envExamplePath}. Run the installer from a WhatsApp MCP checkout or pass --dir.`);
+    console.error(`Could not find ${envExamplePath}. Run the installer from a RelayDesk checkout or pass --dir.`);
     process.exit(1);
   }
   let existingContent = null;
@@ -301,7 +301,7 @@ async function main() {
 
   if (options.envOnly || !options.start) {
     console.log('\nNext steps:');
-    console.log(`  Credentials:  grep -E '^(API_KEYS|CRM_PASSWORD)=' ${envPath}`);
+    console.log('  Credentials:  stored in the private .env file');
     console.log(`  Profiles UI:  http://localhost:${port}/profiles (log in with CRM_PASSWORD)`);
     console.log(`  MCP endpoint: http://localhost:${port}/mcp (Authorization: Bearer <assistant key>)`);
     console.log('  Start with:   docker compose up -d --build   or   npm ci && npm run build && npm start');
@@ -315,7 +315,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log(`\nStarting WhatsApp MCP via ${mode === 'compose' ? 'Docker Compose' : 'Node.js'} on port ${port}...`);
+  console.log(`\nStarting RelayDesk via ${mode === 'compose' ? 'Docker Compose' : 'Node.js'} on port ${port}...`);
 
   if (mode === 'compose') {
     const composeFile = path.join(dir, 'docker-compose.yml');
@@ -391,7 +391,7 @@ async function main() {
       },
     });
     child.unref();
-    fs.writeFileSync(path.join(dir, '.whatsapp-mcp.pid'), `${child.pid}\n`);
+    fs.writeFileSync(path.join(dir, '.relaydesk.pid'), `${child.pid}\n`);
     const health = await waitForHealth(port, 60_000);
     if (!health) {
       console.error(`The service did not become healthy in time. Check ${logPath}.`);
@@ -404,11 +404,11 @@ async function main() {
     console.log(`Started in the background (pid ${child.pid}); logs: ${logPath}`);
   }
 
-  console.log('\nWhatsApp MCP is running and the smoke test passed.');
+  console.log('\nRelayDesk is running and the smoke test passed.');
   console.log(`  Profiles CRM: http://localhost:${port}/profiles`);
   console.log(`  MCP endpoint: http://localhost:${port}/mcp`);
   console.log(`  Health:       http://localhost:${port}/health`);
-  console.log(`  Credentials:  grep -E '^(API_KEYS|CRM_PASSWORD)=' ${envPath}`);
+  console.log('  Credentials:  stored in the private .env file');
   console.log('\nNext: open the CRM, sign in with CRM_PASSWORD, and pair a number via QR pairing.');
   console.log('Scoped key reference: docs/ACCESS_CONTROL.md · Drafts/approvals: docs/DRAFTS.md · Demo mode: docs/DEMO_MODE.md');
 }

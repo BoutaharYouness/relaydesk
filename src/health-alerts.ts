@@ -19,7 +19,7 @@ export function healthWarningKey(warning: HealthWarning): string {
 }
 
 export function formatHealthAlert(warning: HealthWarning): string {
-  const text = `⚠️ WhatsApp MCP: ${warning.message}`;
+  const text = `⚠️ RelayDesk: ${warning.message}`;
   if (warning.code === 'account_qr_ready') {
     return `${text}\nOpen ${getPublicUrl()}/profiles to re-pair the account.`;
   }

@@ -1,7 +1,8 @@
 {
   "name": "relaydesk",
   "version": "1.0.0",
-  "description": "Self-hosted multi-account WhatsApp MCP gateway with contact intelligence CRM, MCP resources & prompts, scoped API keys, and local-first SQLite persistence",
+  "description": "RelayDesk is a self-hosted multi-account WhatsApp gateway and contact intelligence CRM with MCP, scoped API keys, and local-first SQLite persistence",
+  "private": true,
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -11,7 +12,7 @@
     "mcp",
     "model-context-protocol",
     "whatsapp",
-    "ai-agents",
+    "mcp-client",
     "crm",
     "baileys",
     "typescript",

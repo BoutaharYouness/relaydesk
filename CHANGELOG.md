@@ -4,10 +4,10 @@ All notable changes to **RelayDesk** are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [1.0.0] - 2026-12-29
+## [Unreleased]
 
-Initial independent open-source release of **RelayDesk**, transformed from
-`leonhelfinger/whatsapp-mcp` v2.2.0 (MIT License — see [`NOTICE.md`](NOTICE.md)).
+Current RelayDesk changes. Third-party notices and preserved
+copyrights are documented in [`NOTICE.md`](NOTICE.md) and [`LICENSE`](LICENSE).
 
 ### Added
 - **Independent identity & branding**: Renamed product, package, MCP server, logger, cookie (`relaydesk_session`), webhook user-agent (`relaydesk-webhooks/1.0`), and Docker stack to `relaydesk`. Added SVG logo suite (`assets/logo.svg`, `assets/logo-icon.svg`, `assets/banner.svg`).
@@ -23,15 +23,16 @@ Initial independent open-source release of **RelayDesk**, transformed from
 - **New test suites**: `tests/mcp-resources-prompts.test.ts` and `tests/security-hardening-v2.test.ts`.
 
 ### Changed
+- Updated RelayDesk branding across public documentation, installer output, deployment examples, and interface labels; corrected outdated release and monitoring guidance.
 - **Graceful HTTP shutdown**: `startServer()` returns `{ app, server }` and `src/index.ts` closes active HTTP sockets cleanly on `SIGINT`/`SIGTERM`.
 - **CORS configuration**: Replaced wildcard `allowedHeaders`/`exposedHeaders` with explicit allowlists including `Mcp-Session-Id` and rate-limit headers.
 - **Consolidated rate limiting**: Removed redundant duplicate `express-rate-limit` middleware from `/api` (already guarded by `createRateLimiter`).
 - **Docker hardening**: Added OCI labels, `no-new-privileges`, `cap_drop: ALL`, `/tmp` tmpfs, dedicated bridge network, and healthcheck in `docker-compose.yml`.
-- **Honest UI & pairing page**: Updated `/profiles` CRM and `/qr` pairing page to reflect actual capabilities (standard local SQLite WAL storage, audio messages without fabricated Whisper claims).
+- **Honest UI & pairing page**: Updated `/profiles` CRM and `/qr` pairing page to reflect actual capabilities (standard local SQLite WAL storage and no unsupported audio-transcription claims).
 
 ### Fixed
 - **Removed fabricated pairing code on `/qr`**: Deleted the fake FNV-hash pairing code generator from `src/routes/qr.ts`.
-- **Removed false Whisper.cpp & DB encryption claims** from `src/routes/qr.ts` and `public/app.js`.
+- **Removed unsupported audio-transcription and database-encryption claims** from `src/routes/qr.ts` and `public/app.js`.
 - **Fixed raw QR leak on account mutations**: `POST /api/accounts`, `PUT /api/accounts/:id`, and `POST /api/accounts/:id/reconnect` now sanitize `live` status with `presentAccountStatus()`.
 - **Fixed unencoded `/qr` redirect**: Properly URL-encoded and validated relative `next` parameter on `/qr` auth redirect.
 - **Fixed wrong fallback port**: Changed `localhost:8787` fallback in `src/routes/insights.ts` to `getPort()` (`8080`).

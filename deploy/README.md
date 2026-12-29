@@ -6,7 +6,7 @@ This is the path for an always-on x86-64 or arm64 host (VPS, Orange Pi, Raspberr
 
 ```bash
 sudo git clone https://github.com/BoutaharYouness/relaydesk.git /opt/relaydesk
-cd /opt/whatsapp-mcp
+cd /opt/relaydesk
 sudo npm ci
 sudo npm run build
 ```
@@ -14,24 +14,24 @@ sudo npm run build
 Create a service user and a data directory:
 
 ```bash
-sudo useradd --system --home /var/lib/whatsapp-mcp --shell /usr/sbin/nologin whatsapp
-sudo mkdir -p /var/lib/whatsapp-mcp
-sudo chown -R whatsapp:whatsapp /var/lib/whatsapp-mcp /opt/whatsapp-mcp
+sudo useradd --system --home /var/lib/relaydesk --shell /usr/sbin/nologin relaydesk
+sudo mkdir -p /var/lib/relaydesk
+sudo chown -R relaydesk:relaydesk /var/lib/relaydesk /opt/relaydesk
 ```
 
 Copy the unit and edit the environment values inside it:
 
 ```bash
-sudo cp deploy/whatsapp-mcp.service /etc/systemd/system/
-sudo systemctl edit --full whatsapp-mcp.service
+sudo cp deploy/relaydesk.service /etc/systemd/system/
+sudo systemctl edit --full relaydesk.service
 ```
 
-At minimum set `STORAGE_DIR` and `PUBLIC_URL`. If the service is reachable beyond localhost, set `CRM_PASSWORD` for the browser Auth Wall and `API_KEY` for MCP/API clients (`CRM_PASSWORD` can be omitted to use `API_KEY` as the browser login fallback). The unit runs `node dist/index.js` from `/opt/whatsapp-mcp`. Then:
+At minimum set `STORAGE_DIR` and `PUBLIC_URL`. If the service is reachable beyond localhost, set `CRM_PASSWORD` for the browser Auth Wall and `API_KEY` for MCP/API clients (`CRM_PASSWORD` can be omitted to use `API_KEY` as the browser login fallback). The unit runs `node dist/index.js` from `/opt/relaydesk`. Then:
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now whatsapp-mcp
-sudo journalctl -fu whatsapp-mcp
+sudo systemctl enable --now relaydesk
+sudo journalctl -fu relaydesk
 ```
 
 Check the service:
@@ -46,18 +46,18 @@ Point the tunnel at the local port and set `PUBLIC_URL` to the resulting HTTPS U
 
 ```bash
 cloudflared tunnel login
-cloudflared tunnel create whatsapp-mcp
-cloudflared tunnel route dns whatsapp-mcp whatsapp.example.com
-cloudflared tunnel run --url http://127.0.0.1:8080 whatsapp-mcp
+cloudflared tunnel create relaydesk
+cloudflared tunnel route dns relaydesk relaydesk.example.com
+cloudflared tunnel run --url http://127.0.0.1:8080 relaydesk
 ```
 
 A minimal `~/.cloudflared/config.yml`:
 
 ```yaml
-tunnel: whatsapp-mcp
+tunnel: relaydesk
 credentials-file: /root/.cloudflared/<tunnel-id>.json
 ingress:
-  - hostname: whatsapp.example.com
+  - hostname: relaydesk.example.com
     service: http://127.0.0.1:8080
   - service: http_status:404
 ```
@@ -80,15 +80,15 @@ Keep secrets out of the unit file. Put the production settings in a root-only
 environment file and load it through a systemd drop-in:
 
 ```bash
-sudo install -d -m 750 /etc/whatsapp-mcp
-sudo install -m 600 /dev/null /etc/whatsapp-mcp/access-control.env
-sudoedit /etc/whatsapp-mcp/access-control.env
+sudo install -d -m 750 /etc/relaydesk
+sudo install -m 600 /dev/null /etc/relaydesk/access-control.env
+sudoedit /etc/relaydesk/access-control.env
 
-sudo install -d /etc/systemd/system/whatsapp-mcp.service.d
-printf '%s\n' '[Service]' 'EnvironmentFile=/etc/whatsapp-mcp/access-control.env' \
-  | sudo tee /etc/systemd/system/whatsapp-mcp.service.d/30-access-control.conf
+sudo install -d /etc/systemd/system/relaydesk.service.d
+printf '%s\n' '[Service]' 'EnvironmentFile=/etc/relaydesk/access-control.env' \
+  | sudo tee /etc/systemd/system/relaydesk.service.d/30-access-control.conf
 sudo systemctl daemon-reload
-sudo systemctl restart whatsapp-mcp
+sudo systemctl restart relaydesk
 ```
 
 Minimal contents of `access-control.env` (generate each token with
@@ -109,15 +109,14 @@ Notes:
 - **Roll out keys and clients together.** Once `API_KEYS` is set, `/mcp`, `/sse`
   and `/messages` return `401` without a valid token. Update every MCP client
   to send `Authorization: Bearer <token>` (or `X-API-Key`) in the same change,
-  using the least scope it needs: `reader` for read-only agents, `assistant`
+  using the least scope it needs: `reader` for read-only clients, `assistant`
   (`read,draft,send`) for a normal personal assistant, `operator` (`admin`) for
   sync, webhooks, automations and QR pairing. See
   [`docs/ACCESS_CONTROL.md`](../docs/ACCESS_CONTROL.md).
 - **The browser CRM** still signs in at `/profiles` with `CRM_PASSWORD`; without
   it, the browser has no way to log in when only `API_KEYS` is set.
 - **`/health` stays public** but returns only basic status; send a key to see
-  accounts, quiet hours and outbox diagnostics. The uptime probe therefore
-  keeps working.
+  accounts, quiet hours and outbox diagnostics.
 - **Quiet hours** defer non-forced outbound sends to the next allowed time.
   See [`docs/SCHEDULING.md`](../docs/SCHEDULING.md).
 - **Verify after restart**: `curl -H "Authorization: Bearer $OPERATOR_TOKEN"
@@ -140,23 +139,23 @@ Notes:
 ## Updating
 
 ```bash
-cd /opt/whatsapp-mcp
+cd /opt/relaydesk
 sudo git pull --ff-only
 sudo npm ci
 sudo npm run build
-sudo systemctl restart whatsapp-mcp
+sudo systemctl restart relaydesk
 ```
 
 The SQLite database and WhatsApp auth state are kept in `STORAGE_DIR` and survive code updates and restarts.
 
 ### Unattended auto-deploy
 
-`deploy/whatsapp-mcp-autodeploy.sh` and `deploy/whatsapp-mcp-watchdog.sh` are
+`deploy/relaydesk-autodeploy.sh` and `deploy/relaydesk-watchdog.sh` are
 the examples used on the reference Orange Pi host. Adjust the paths and
 `FS_UUID` for your own machine before installing them under `/usr/local/bin`
 and `/usr/local/sbin`.
 
-During a dependency change the auto-deploy script stops `whatsapp-mcp.service`
+During a dependency change the auto-deploy script stops `relaydesk.service`
 before `npm ci`, then builds, restarts, and waits for `/health`. The watchdog
 checks the same lock file and skips its recovery tick while that maintenance is
 in progress, instead of restarting the service halfway through the install.
@@ -167,5 +166,5 @@ The server uses `@whiskeysockets/baileys` **^7.3.0**. Baileys 6.7.24 can show an
 
 - Back up `STORAGE_DIR/accounts`, `STORAGE_DIR/auth_info` and the SQLite database before the first 7.x start. Existing auth state is migrated in place; do not re-pair a working account.
 - If an account's `creds.json` is empty or malformed, Baileys 7 raises `AuthFileCorruptError`. On startup the server moves that account's `auth_info` to `auth_info.corrupt-<timestamp>` and starts a fresh `qr_ready` state; scan the QR to pair it again. The old directory is kept as a backup.
-- Verify after upgrading by sending one message to the account's own number and checking for `status: "sent"` plus `[whatsapp:<account>] OUT` in `journalctl -u whatsapp-mcp`.
+- Verify after upgrading by checking service health and the corresponding account log entries with `journalctl -u relaydesk`.
 - Full symptoms, log signatures, backup and recovery commands: [`docs/TROUBLESHOOTING.md`](../docs/TROUBLESHOOTING.md).

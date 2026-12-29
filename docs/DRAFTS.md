@@ -1,13 +1,13 @@
 # Draft-and-confirm outbound sending
 
-Outbound messages can be split into two steps: an agent **drafts** a message,
+Outbound messages can be split into two steps: an MCP client **drafts** a message,
 a human **approves** it, and only then is it sent. Direct sends remain
 available; confirmation can be enforced per deployment.
 
 ## Two ways to use it
 
 1. **Always available, opt-in per send.** Call `create_outbound_draft` (or the
-   CRM's Outbound Approvals review of an agent-created draft), then
+   CRM's Outbound Approvals review of a client-created draft), then
    `send_outbound_draft` with `confirm: true`.
 2. **Enforced deployment-wide.** Set:
 
@@ -25,7 +25,7 @@ available; confirmation can be enforced per deployment.
      "draft": {
        "draft_id": "draft_ab12cd34ef56ab78",
        "status": "pending",
-       "recipient_jid": "15550001111@s.whatsapp.net",
+       "recipient_jid": "15555550100@s.whatsapp.net",
        "text": "Hi Maya, are we still on for tomorrow?",
        "created_by": "assistant"
      },
@@ -51,11 +51,11 @@ send behavior.
 | `send_outbound_draft` | `send` | Preview when `confirm` is not `true`; with `confirm: true` sends the draft (optionally with edited `text`/`caption`). |
 
 `get_writing_brief` now also returns `recent_human_edits`: up to five
-`{original_draft, sent_version, edited_at}` pairs for that chat, so an agent
+`{original_draft, sent_version, edited_at}` pairs for that chat, so an MCP client
 can see how the human tends to rewrite its drafts. A note explains that these
 are direction signals, not content to copy.
 
-### Typical agent flow
+### Typical MCP client flow
 
 1. Call `get_writing_brief` for the contact.
 2. Call `create_outbound_draft` (or `send_whatsapp_message` in required mode,
@@ -103,7 +103,7 @@ For editable drafts a human can:
 - click **Reject**.
 
 Draft changes are pushed live over the existing SSE stream
-(`draft_updated`), so badges and the view refresh when an agent creates a
+(`draft_updated`), so badges and the view refresh when a client creates a
 draft. Browser sessions are required for approvals/mutations; the API is:
 
 | Endpoint | Auth | Purpose |
@@ -149,8 +149,8 @@ Drafts also track `created_by`, `approved_by`, `approved_at` and
 ## Notes and limitations
 
 - MCP `confirm: true` is an explicit second step, but it is still asserted by
-  the agent. If you need human-only approval, use `OUTBOUND_CONFIRMATION=required`
-  and have agents create drafts that a human approves in the CRM (the MCP
+  the client. If you need human-only approval, use `OUTBOUND_CONFIRMATION=required`
+  and have clients create drafts that a human approves in the CRM (the MCP
   `send_outbound_draft` tool can send any pending draft, so scope `send` keys
   accordingly).
 - With `OUTBOUND_CONFIRMATION=off`, a `send`-scoped key can still send directly;

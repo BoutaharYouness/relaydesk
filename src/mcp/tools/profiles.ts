@@ -171,7 +171,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
 
   server.tool(
     'list_contact_profiles',
-    'Lists and searches contact and group profiles. Filter by label, query, group vs 1-on-1, or needs_ai_refresh=true.',
+    'Lists and searches contact and group profiles. Filter by label, query, group vs 1-on-1, or profiles pending refresh.',
     {
       label: z.string().optional().describe('Filter by core label or custom tag (e.g. "Work", "Friend")'),
       query: z.string().optional().describe('Free-text search across name, bio, topics, tags, and notes'),
@@ -179,7 +179,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
       needs_ai_refresh: z
         .boolean()
         .optional()
-        .describe('Filter to profiles waiting for AI enrichment'),
+        .describe('Filter to profiles pending refresh'),
       limit: z.number().optional().default(50).describe('Max profiles to return (default: 50, max: 500)'),
       account: ctx.accountParam,
     },

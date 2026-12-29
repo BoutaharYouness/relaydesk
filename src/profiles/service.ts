@@ -976,7 +976,7 @@ export function notifyNewMessageForProfiling(msg: ChatMessage): void {
           existing.last_ai_updated_at >= newestMessageTimestamp
         ) {
           logger.info(
-            `[profiles:${accountId}] Skipping auto-refresh for ${jid}: AI already updated after the pending message`
+            `[profiles:${accountId}] Skipping auto-refresh for ${jid}: profile was already refreshed after the pending message`
           );
           return;
         }
@@ -999,9 +999,9 @@ export function notifyNewMessageForProfiling(msg: ChatMessage): void {
 }
 
 /**
- * A successful MCP reply means the AI just used the latest profile and
+ * A successful MCP reply means the client just used the latest profile and
  * conversation context. Refresh the deterministic baseline and clear the
- * pending AI-refresh state for that chat so the badge does not linger.
+ * pending refresh state for that chat so the badge does not linger.
  */
 export function markProfileRefreshedAfterReply(
   accountId: string,

@@ -2,7 +2,7 @@
 
 ## Upstream Origin
 
-**RelayDesk** began as an independent transformation and enhancement of:
+**RelayDesk** is separately maintained and incorporates material from:
 
 - **whatsapp-mcp** (v2.2.0) — https://github.com/leonhelfinger/whatsapp-mcp
   - Copyright (c) 2026 Leon Helfinger

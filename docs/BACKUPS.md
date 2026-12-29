@@ -1,7 +1,7 @@
 # Backup, restore and smoke checks
 
 The SQLite database is the source of truth for chat history, profiles,
-workflow state and audit entries. `whatsapp-mcp-autodeploy.sh` already makes a
+workflow state and audit entries. `relaydesk-autodeploy.sh` makes a
 consistency-checked backup before every deploy; these scripts add on-demand
 backups and an actual restore path.
 
@@ -10,8 +10,8 @@ backups and an actual restore path.
 ```bash
 npm run db:backup
 # or with a custom location
-npm run db:backup -- --db /mnt/cloud/whatsapp-mcp/db/whatsapp.db \
-  --out /var/backups/whatsapp-mcp/manual.db
+npm run db:backup -- --db /mnt/cloud/relaydesk/db/whatsapp.db \
+  --out /var/backups/relaydesk/manual.db
 ```
 
 The default database path is `$STORAGE_DIR/db/whatsapp.db` (or
@@ -25,10 +25,10 @@ By default the backup is written next to the data directory in
 Stop the service first so no writer is using the old database:
 
 ```bash
-sudo systemctl stop whatsapp-mcp
-npm run db:restore -- /var/backups/whatsapp-mcp/manual.db --confirm \
-  --db /mnt/cloud/whatsapp-mcp/db/whatsapp.db
-sudo systemctl start whatsapp-mcp
+sudo systemctl stop relaydesk
+npm run db:restore -- /var/backups/relaydesk/manual.db --confirm \
+  --db /mnt/cloud/relaydesk/db/whatsapp.db
+sudo systemctl start relaydesk
 npm run smoke -- --base-url http://127.0.0.1:8080
 ```
 
@@ -45,17 +45,13 @@ the message is intact.
 ```bash
 npm run smoke -- --base-url http://127.0.0.1:8080
 # authenticated remote host
-API_KEY=... npm run smoke -- --base-url https://whatsapp.onlyzero.xyz
+API_KEY=... npm run smoke -- --base-url https://relaydesk.example.com
 ```
 
 The smoke test checks `/health`, `/profiles`, connects to `/mcp`, lists tools
 and asserts `wait_for_messages` and `get_inbox` are present.
 
-## External uptime probe
+## Monitoring
 
-`.github/workflows/uptime.yml` runs from GitHub every 15 minutes against the
-public `/health` endpoint (override with the `HEALTH_URL` repository variable).
-It makes three attempts, opens/updates a GitHub issue titled “Uptime alert:
-WhatsApp MCP” when failing, and comments/closes it after recovery. This probe
-is external to the Orange Pi, so it still works when the host or its
-WhatsApp bridge is down.
+The repository does not currently include an external uptime workflow. For
+host-level checks and alerting options, see [`MONITORING.md`](MONITORING.md).

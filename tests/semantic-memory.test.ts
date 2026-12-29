@@ -117,6 +117,11 @@ describe('embedding providers', () => {
     assert.ok(Math.abs(cosineSimilarity(first, first) - 1) < 1e-9);
   });
 
+  it('accepts the vendor-neutral remote provider setting', () => {
+    process.env.EMBEDDINGS_PROVIDER = 'remote';
+    assert.equal(getEmbeddingConfig().provider, 'openai');
+  });
+
   it('ranks related text above unrelated text and tolerates typos', () => {
     const query = hashEmbedding('invoice for consulting services');
     const related = hashEmbedding('I attached the invoice for the consulting work');

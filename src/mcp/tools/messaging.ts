@@ -121,7 +121,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           contact_profiles: profilesMap,
           ai_action_hint:
             refreshNeeded.length > 0
-              ? `Profiles with needs_ai_refresh=true: ${refreshNeeded.join(', ')}. Automatically call update_contact_profile after reading if new facts, topics, or style details are present.`
+              ? `Profiles pending refresh: ${refreshNeeded.join(', ')}. Call update_contact_profile after reading if new facts, topics, or style details are present.`
               : undefined,
           messages: messages.map((m) => formatMessageForMcp(m, undefined, reactionSummaries)),
         });
@@ -189,7 +189,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
           contact_profile: profileSummary,
           ai_action_hint:
             profileSummary?.needs_ai_refresh && messages.length > 0
-              ? 'This contact profile has needs_ai_refresh=true. Automatically call update_contact_profile with any new facts, ongoing topics, language/style nuances, or writing guidelines observed in these messages.'
+              ? 'This contact profile is pending refresh. Call update_contact_profile with any new facts, ongoing topics, language/style nuances, or writing guidelines observed in these messages.'
               : undefined,
           message_count: messages.length,
           messages: messages.map((m) => formatMessageForMcp(m, chat.name, reactionSummaries)),

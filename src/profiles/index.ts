@@ -1,0 +1,28 @@
+export {
+  isTrivialMessage,
+  detectLanguages,
+  extractTopEmojis,
+  extractSampleReplies,
+  computeClosenessScore,
+} from './metrics.js';
+export {
+  profileEvents,
+  emitLiveMessageEvent,
+  emitAccountUpdatedEvent,
+  toCompactSummary,
+  getProfileByJid,
+  enrichProfileForUi,
+  enrichProfilesForUi,
+  resolveAndGetProfile,
+  listProfiles,
+  upsertProfileSmartMerge,
+  rebuildContactProfile,
+  notifyNewMessageForProfiling,
+  markProfileRefreshedAfterReply,
+  backfillTopProfiles,
+  setProfileHidden,
+  getProfileRecentMessages,
+  mergeContactProfiles,
+  CORE_PROFILE_LABELS,
+  type UpdateProfileInput,
+} from './service.js';

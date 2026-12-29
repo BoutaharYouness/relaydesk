@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in RelayDesk
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear summary of what happened and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start RelayDesk with ...
+        2. Call MCP tool / endpoint ...
+        3. Observe error ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Node.js version, OS, Docker/source install, RelayDesk version, MCP client.
+      placeholder: "Node 22, Docker Compose, RelayDesk 1.0.0, Cursor"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (redact secrets & phone numbers)
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy checklist
+      options:
+        - label: I have redacted API keys, passwords, QR codes, phone numbers, and private messages.
+          required: true

@@ -88,7 +88,7 @@ Automatically selects Docker Compose (when available) or Node.js, generates `.en
 ### Manual Node.js install
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/relaydesk.git
+git clone https://github.com/BoutaharYouness/relaydesk.git
 cd relaydesk
 npm ci
 cp .env.example .env

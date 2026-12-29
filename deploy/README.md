@@ -5,7 +5,7 @@ This is the path for an always-on x86-64 or arm64 host (VPS, Orange Pi, Raspberr
 ## Install
 
 ```bash
-sudo git clone https://github.com/YOUR_USERNAME/relaydesk.git /opt/relaydesk
+sudo git clone https://github.com/BoutaharYouness/relaydesk.git /opt/relaydesk
 cd /opt/whatsapp-mcp
 sudo npm ci
 sudo npm run build

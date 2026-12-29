@@ -64,7 +64,7 @@ MCP clients connect to `http://localhost:8080/mcp` with
 ### Running the installer from a fresh clone
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/relaydesk.git
+git clone https://github.com/BoutaharYouness/relaydesk.git
 cd whatsapp-mcp
 node scripts/install.mjs --compose
 ```

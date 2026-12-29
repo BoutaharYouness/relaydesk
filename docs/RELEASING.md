@@ -49,7 +49,7 @@ WHATSAPP_MCP_VERSION=2.2.0 docker compose up -d --no-build
 For a digest-pinned deployment:
 
 ```bash
-docker pull ghcr.io/YOUR_USERNAME/relaydesk@sha256:<digest>
+docker pull ghcr.io/BoutaharYouness/relaydesk@sha256:<digest>
 ```
 
 Set the full reference in an override file or change `image:` in

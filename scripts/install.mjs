@@ -6,7 +6,7 @@
  *   node scripts/install.mjs                # auto: Docker Compose if available, else Node
  *   node scripts/install.mjs --compose      # force Docker Compose
  *   node scripts/install.mjs --node         # force local Node.js (npm ci, build, start)
- *   node scripts/install.mjs --no-start     # prepare .env and data dir only
+ *   node scripts/install.mjs --no-start     # prepare .env and local data dir only
  *   node scripts/install.mjs --env-only     # only write .env (no start/install)
  *   node scripts/install.mjs --dir <path>   # install from/into another checkout
  *   node scripts/install.mjs --port 8080 --force
@@ -94,7 +94,7 @@ function printHelp() {
 Options:
   --compose, --docker   Use Docker Compose (build + start + health + smoke)
   --node                Use local Node.js (npm ci, build, detached start)
-  --no-start            Prepare .env and data dir, do not start the service
+  --no-start            Create .env and local Node.js storage; do not start the service
   --env-only            Only create .env (useful for Ansible/CI/tests)
   --dir <path>          Install from/into this checkout (default: repo root)
   --port <port>         Host port (default: existing .env PORT or 8080)
@@ -280,23 +280,16 @@ async function main() {
     console.warn(`Node.js ${process.versions.node} detected; this project requires Node.js 20 or 22.`);
   }
 
-  // Prepare the data directory for the container user (uid 1000) when using Compose.
+  let mode = options.mode;
+  if (options.start && !options.envOnly && mode === 'auto') {
+    mode = dockerAvailable() ? 'compose' : 'node';
+  }
+
   const storageDirRaw = env.STORAGE_DIR || './data';
   const isAbsoluteStorage = path.isAbsolute(storageDirRaw);
   const dataDir = isAbsoluteStorage ? storageDirRaw : path.join(dir, storageDirRaw);
-  if (!options.envOnly) {
+  if (!options.envOnly && mode !== 'compose') {
     fs.mkdirSync(dataDir, { recursive: true });
-    if (process.getuid && process.getuid() === 0 && options.mode !== 'node') {
-      try {
-        fs.chownSync(dataDir, 1000, 1000);
-      } catch {
-        // ignore on filesystems that do not support chown
-      }
-    } else if (process.getuid && process.getuid() !== 1000 && options.mode !== 'node') {
-      console.warn(
-        `Note: the container runs as uid 1000. If it cannot write to ${dataDir}, run the installer with sudo or chown 1000:1000 ${dataDir}.`
-      );
-    }
   }
 
   if (options.envOnly || !options.start) {
@@ -308,7 +301,6 @@ async function main() {
     return;
   }
 
-  let mode = options.mode;
   if (mode === 'auto') mode = dockerAvailable() ? 'compose' : 'node';
   if (mode === 'compose' && !dockerAvailable()) {
     console.error('Docker is not available. Install Docker or run with --node.');
@@ -322,10 +314,6 @@ async function main() {
     if (!fs.existsSync(composeFile)) {
       console.error(`Could not find ${composeFile}.`);
       process.exit(1);
-    }
-    // The container runs as uid 1000; make the bind-mounted data dir writable.
-    if (process.getuid && process.getuid() === 0) {
-      fs.chownSync(dataDir, 1000, 1000);
     }
     const up = spawnSync('docker', ['compose', 'up', '-d', '--build'], {
       cwd: dir,

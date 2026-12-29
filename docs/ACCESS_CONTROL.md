@@ -89,7 +89,7 @@ redacted in request logs):
 ```json
 {
   "mcpServers": {
-    "whatsapp-crm": {
+    "relaydesk": {
       "url": "https://whatsapp.example.com/mcp",
       "headers": { "Authorization": "Bearer REPLACE_WITH_SCOPED_TOKEN" }
     }

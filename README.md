@@ -12,6 +12,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Node.js-%E2%89%A520-0f766e?logo=node.js&logoColor=white" alt="Node.js 20+" />
+  <img src="https://github.com/BoutaharYouness/relaydesk/actions/workflows/ci.yml/badge.svg" alt="CI" />
   <img src="https://img.shields.io/badge/MCP-Tools%20%7C%20Resources%20%7C%20Prompts-10b981" alt="MCP Capabilities" />
   <img src="https://img.shields.io/badge/Storage-SQLite%20WAL%20%2B%20FTS5-334155?logo=sqlite&logoColor=white" alt="SQLite WAL + FTS5" />
   <img src="https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white" alt="Docker Ready" />
@@ -118,6 +119,10 @@ SKIP_WHATSAPP_INIT=true npm run dev
 
 ## 7. Docker Installation
 
+When upgrading an existing Compose deployment that used the old `./data` bind
+mount, migrate its data to the named volume first; see
+[`docs/INSTALL.md`](docs/INSTALL.md). The original directory is left untouched.
+
 ```bash
 cp .env.example .env
 # Edit .env to set CRM_PASSWORD and scoped API_KEYS before exposing publicly
@@ -138,7 +143,7 @@ Enable optional `ffmpeg` inside the image for audio → MP3 conversion:
 INSTALL_FFMPEG=true docker compose up -d --build
 ```
 
-The Compose configuration runs as non-root user `node`, applies `no-new-privileges:true` and `cap_drop: [ALL]`, mounts `/tmp` as `tmpfs`, isolates traffic on `relaydesk_net`, and persists SQLite data, auth keys, and media in `./data`.
+The Compose configuration runs as non-root user `node`, applies `no-new-privileges:true` and `cap_drop: [ALL]`, mounts `/tmp` as `tmpfs`, isolates traffic on `relaydesk_net`, and persists SQLite data, auth keys, and media in the Docker-managed `relaydesk_data` volume. Node.js installs use `./data` by default.
 
 ## 8. Configuration
 
@@ -148,7 +153,7 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 | :--- | :--- | :--- |
 | `PORT` / `HOST` | `8080` / `0.0.0.0` | HTTP bind port and interface |
 | `PUBLIC_URL` | `http://localhost:8080` | Base URL for links/SSE callbacks; `https://` enables `Secure` cookies & HSTS |
-| `STORAGE_DIR` | `./data` | Persistent storage for SQLite DB (`db/whatsapp.db`), auth keys, logs, and media |
+| `STORAGE_DIR` | `./data` (Node.js) / `/data` (Docker) | Persistent storage for SQLite DB (`db/whatsapp.db`), auth keys, logs, and media |
 | `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` Auth Wall |
 | `API_KEY` | empty | Legacy single admin key for `/mcp`, `/sse`, `/messages`, and `/api/*` |
 | `API_KEYS` | empty | Scoped keys: `label:scopes:token;...` (`read`, `draft`, `send`, `admin`) |

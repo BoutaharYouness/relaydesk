@@ -111,4 +111,17 @@ describe('install wizard (offline --env-only mode)', () => {
       fs.rmSync(emptyDir, { recursive: true, force: true });
     }
   });
+
+  it('does not create host storage for a Compose install using the named volume', () => {
+    const composeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'relaydesk-compose-install-'));
+    try {
+      fs.copyFileSync(path.join(root, '.env.example'), path.join(composeDir, '.env.example'));
+      const result = runInstaller(['--compose', '--no-start', '--dir', composeDir]);
+      assert.equal(result.status, 0, result.stderr);
+      assert.ok(fs.existsSync(path.join(composeDir, '.env')));
+      assert.equal(fs.existsSync(path.join(composeDir, 'data')), false);
+    } finally {
+      fs.rmSync(composeDir, { recursive: true, force: true });
+    }
+  });
 });

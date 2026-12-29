@@ -20,6 +20,16 @@ then `PRAGMA integrity_check` is run and the message count is returned as JSON.
 By default the backup is written next to the data directory in
 `$STORAGE_DIR/backups/whatsapp-<timestamp>.db`.
 
+In Docker Compose, run the backup inside the service so it is written to the
+`relaydesk_data` volume:
+
+```bash
+docker compose exec -T relaydesk node scripts/backup-db.mjs
+```
+
+The command reports the backup path inside the container. Copy that file to
+host storage with `docker compose cp relaydesk:/data/backups/<backup-file> ./`.
+
 ## Restore
 
 Stop the service first so no writer is using the old database:

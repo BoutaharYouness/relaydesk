@@ -38,7 +38,7 @@ services:
       SKIP_WHATSAPP_INIT: ${SKIP_WHATSAPP_INIT:-false}
       DEMO_MODE: ${DEMO_MODE:-false}
     volumes:
-      - ./data:/data
+      - relaydesk_data:/data
     networks:
       - relaydesk_net
     healthcheck:
@@ -57,3 +57,7 @@ services:
 networks:
   relaydesk_net:
     driver: bridge
+
+volumes:
+  relaydesk_data:
+    name: relaydesk_data

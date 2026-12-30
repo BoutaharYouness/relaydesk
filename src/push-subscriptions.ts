@@ -50,30 +50,53 @@ function matchesSubscription(subscription: PushSubscription, event: AppEvent): b
  * relaydesk_event). Returns the number of sessions notified.
  */
 export async function dispatchEventToSubscribers(event: AppEvent): Promise<number> {
+  const payload = {
+    level: 'info' as const,
+    logger: 'relaydesk',
+    data: {
+      event: 'relaydesk_event',
+      id: event.id,
+      type: event.type,
+      timestamp: new Date(event.timestamp).toISOString(),
+      account_id: event.account_id,
+      chat_jid: event.chat_jid,
+      data: event.data,
+    },
+  };
+  const matching = [...subscribers].filter(([, subscription]) =>
+    matchesSubscription(subscription, event)
+  );
+  const results = await Promise.allSettled(
+    matching.map(async ([server]) => {
+      if (!server.isConnected()) {
+        throw new Error('MCP server is not connected');
+      }
+      await server.sendLoggingMessage(payload);
+    })
+  );
   let sent = 0;
-  for (const [server, subscription] of [...subscribers]) {
-    if (!matchesSubscription(subscription, event)) continue;
-    try {
-      if (!server.isConnected()) throw new Error('MCP server is not connected');
-      await server.sendLoggingMessage({
-        level: 'info',
-        logger: 'relaydesk',
-        data: {
-          event: 'relaydesk_event',
-          id: event.id,
-          type: event.type,
-          timestamp: new Date(event.timestamp).toISOString(),
-          account_id: event.account_id,
-          chat_jid: event.chat_jid,
-          data: event.data,
-        },
-      });
+  results.forEach((result, index) => {
+    const [server] = matching[index];
+    if (result.status === 'fulfilled') {
       sent += 1;
-    } catch (err) {
-      subscribers.delete(server);
-      logger.debug({ err }, '[push] Dropped MCP subscription after failed notification');
+      return;
     }
-  }
+    // Only drop the subscription when the session is actually gone. Transient
+    // send failures (backpressure, serialization races) must not unsubscribe
+    // a client that is still connected.
+    if (!server.isConnected()) {
+      subscribers.delete(server);
+      logger.debug(
+        { err: result.reason },
+        '[push] Dropped MCP subscription after disconnected notification'
+      );
+    } else {
+      logger.debug(
+        { err: result.reason },
+        '[push] MCP notification failed on connected session; keeping subscription'
+      );
+    }
+  });
   return sent;
 }
 

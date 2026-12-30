@@ -12,7 +12,10 @@ import { listWhatsAppAccountStatuses, sendWhatsAppMessage } from './whatsapp/ind
 
 let timer: NodeJS.Timeout | null = null;
 let ticking = false;
-const activeWarnings = new Set<string>();
+// Warning key -> set of targets that already received this warning. Tracking
+// per target ensures a partial delivery failure only retries the missing
+// recipients instead of re-alerting everyone on every tick.
+const activeWarnings = new Map<string, Set<string>>();
 
 export function healthWarningKey(warning: HealthWarning): string {
   return `${warning.code}:${warning.account_id || ''}`;
@@ -43,14 +46,19 @@ async function tick(): Promise<void> {
     });
 
     const currentKeys = new Set(diagnostics.warnings.map(healthWarningKey));
-    for (const key of [...activeWarnings]) {
+    for (const key of [...activeWarnings.keys()]) {
       if (!currentKeys.has(key)) activeWarnings.delete(key);
     }
 
-    const newWarnings = diagnostics.warnings.filter(
-      (warning) => !activeWarnings.has(healthWarningKey(warning))
-    );
-    if (newWarnings.length === 0) return;
+    const pending = diagnostics.warnings
+      .map((warning) => {
+        const key = healthWarningKey(warning);
+        const delivered = activeWarnings.get(key) ?? new Set<string>();
+        const remaining = targets.filter((target) => !delivered.has(target));
+        return { warning, key, delivered, remaining };
+      })
+      .filter((entry) => entry.remaining.length > 0);
+    if (pending.length === 0) return;
 
     const preferred = getAlertWhatsAppAccount();
     const sender = preferred
@@ -61,21 +69,23 @@ async function tick(): Promise<void> {
       return;
     }
 
-    for (const warning of newWarnings) {
-      const key = healthWarningKey(warning);
-      let delivered = true;
-      for (const target of targets) {
+    for (const entry of pending) {
+      let nextDelivered = activeWarnings.get(entry.key);
+      for (const target of entry.remaining) {
         try {
-          await sendWhatsAppMessage(target, formatHealthAlert(warning), sender.accountId);
+          await sendWhatsAppMessage(target, formatHealthAlert(entry.warning), sender.accountId);
+          if (!nextDelivered) {
+            nextDelivered = new Set<string>();
+            activeWarnings.set(entry.key, nextDelivered);
+          }
+          nextDelivered.add(target);
         } catch (err) {
-          delivered = false;
           logger.warn(
-            { err, target, warning: warning.code },
+            { err, target, warning: entry.warning.code },
             '[health-alerts] Failed to send WhatsApp health alert'
           );
         }
       }
-      if (delivered) activeWarnings.add(key);
     }
   } catch (err) {
     logger.warn({ err }, '[health-alerts] Health alert check failed');

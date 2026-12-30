@@ -22,8 +22,10 @@ process.chdir(root);
 
 process.env.DEMO_MODE = 'true';
 process.env.SKIP_WHATSAPP_INIT = 'true';
-process.env.STORAGE_DIR =
-  process.env.STORAGE_DIR || process.env.DEMO_STORAGE_DIR || path.join(root, 'data', 'demo');
+// Always isolate demo data from any ambient production STORAGE_DIR.
+process.env.STORAGE_DIR = process.env.DEMO_STORAGE_DIR
+  ? path.resolve(process.env.DEMO_STORAGE_DIR)
+  : path.join(root, 'data', 'demo');
 if (!process.env.PORT) process.env.PORT = process.env.DEMO_PORT || '8080';
 if (!process.env.PUBLIC_URL) process.env.PUBLIC_URL = `http://localhost:${process.env.PORT}`;
 if (process.env.DEMO_RESET === 'true') process.env.DEMO_SEED_FORCE = 'true';

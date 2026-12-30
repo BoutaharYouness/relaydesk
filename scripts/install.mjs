@@ -185,15 +185,26 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function waitForHealth(port, timeoutMs = 120_000) {
+async function waitForHealth(port, timeoutMs = 120_000, child = null, getStartupError = () => null) {
   const deadline = Date.now() + timeoutMs;
   const url = `http://127.0.0.1:${port}/health`;
+  const childAlive = () => {
+    if (!child || !child.pid) return true;
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    try {
+      process.kill(child.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
   while (Date.now() < deadline) {
+    if (child && (!childAlive() || getStartupError())) return null;
     try {
       const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
       if (response.ok) {
         const body = await response.json();
-        if (body && body.status === 'online') return body;
+        if (body && body.status === 'online' && childAlive() && !getStartupError()) return body;
       }
     } catch {
       // keep waiting
@@ -369,6 +380,23 @@ async function main() {
     fs.mkdirSync(logsDir, { recursive: true });
     const logPath = path.join(logsDir, 'server.log');
     const logFd = fs.openSync(logPath, 'a');
+    let portInUse = false;
+    try {
+      const probe = await fetch(`http://127.0.0.1:${port}/health`, {
+        signal: AbortSignal.timeout(1500),
+      });
+      await probe.arrayBuffer().catch(() => undefined);
+      portInUse = true;
+    } catch {
+      // Connection refused/timeout is the expected "nothing is serving here"
+      // result; the spawned process health check reports real startup errors.
+    }
+    if (portInUse) {
+      console.error(
+        `Port ${port} is already in use (RelayDesk or another service is responding). Stop it before starting a new instance.`
+      );
+      process.exit(1);
+    }
     const child = spawn(process.execPath, ['dist/index.js'], {
       cwd: dir,
       detached: true,
@@ -378,17 +406,33 @@ async function main() {
         ...env,
       },
     });
+    let startupError = null;
+    child.once('error', (err) => {
+      startupError = err;
+    });
+    child.once('exit', (code, signal) => {
+      if (!startupError) {
+        startupError = new Error(`Server process exited during startup (code ${code}, signal ${signal ?? 'none'}).`);
+      }
+    });
     child.unref();
-    fs.writeFileSync(path.join(dir, '.relaydesk.pid'), `${child.pid}\n`);
-    const health = await waitForHealth(port, 60_000);
+    const health = await waitForHealth(port, 60_000, child, () => startupError);
     if (!health) {
-      console.error(`The service did not become healthy in time. Check ${logPath}.`);
+      if (startupError) console.error(`The service failed to start: ${startupError.message}`);
+      else console.error(`The service did not become healthy in time. Check ${logPath}.`);
+      try {
+        if (child.exitCode === null) process.kill(child.pid);
+      } catch {}
       process.exit(1);
     }
     if (!runSmoke(dir, port, adminToken)) {
       console.error(`Smoke test failed. Check ${logPath}.`);
+      try {
+        process.kill(child.pid);
+      } catch {}
       process.exit(1);
     }
+    fs.writeFileSync(path.join(dir, '.relaydesk.pid'), `${child.pid}\n`);
     console.log(`Started in the background (pid ${child.pid}); logs: ${logPath}`);
   }
 

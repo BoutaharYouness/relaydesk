@@ -49,6 +49,8 @@ function clearDemoTables(): void {
       'webhook_deliveries',
       'webhook_endpoints',
       'health_snapshots',
+      'outbound_optouts',
+      'message_delivery',
       'outbound_outbox',
       'outbound_drafts',
       'draft_edits',
@@ -63,6 +65,10 @@ function clearDemoTables(): void {
     ]) {
       db.exec(`DELETE FROM ${table}`);
     }
+    // Keep the primary workspace account; drop any extra accounts and reset
+    // API keys/credentials so a demo reset does not inherit real secrets.
+    db.exec("DELETE FROM whatsapp_accounts WHERE id != 'default'");
+    db.exec('DELETE FROM app_meta');
   })();
 }
 

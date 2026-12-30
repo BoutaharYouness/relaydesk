@@ -18,6 +18,7 @@ import {
   getPublicUrl,
   getRateLimitRpm,
   getStaticSiteDir,
+  getTrustProxy,
   isDemoMode,
   isLocalPublicUrl,
   resolvePaths,
@@ -33,8 +34,8 @@ import { sweepIdleSessions } from './mcp/session-expiry.js';
 import {
   createCrmAccessMiddleware,
   createScopedAuthMiddleware,
+  isSameAuthContext,
   resolveCrmAuth,
-  resolveRequestAuth,
 } from './middleware/auth.js';
 import { isCrmAuthRequired } from './middleware/crm-credentials.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
@@ -156,9 +157,12 @@ export interface CreateServerAppOptions {
 export function createServerApp(options: CreateServerAppOptions = {}): express.Express {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', getTrustProxy());
   app.use(securityHeadersMiddleware());
   const apiKey = getApiKey();
   const authMiddleware = createScopedAuthMiddleware();
+  const canSeeDetailedHealth = (req: express.Request): boolean =>
+    !isCrmAuthRequired() || resolveCrmAuth(req, apiKey, 'read') !== null;
 
   if (!isCrmAuthRequired() && !isLocalPublicUrl()) {
     logger.warn(
@@ -248,7 +252,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       (req.headers['mcp-session-id'] as string) || (req.query.sessionId as string);
     if (sessionId && streamableSessions.has(sessionId)) {
       const existing = streamableSessions.get(sessionId)!;
-      if (existing.auth.label !== auth.label) {
+      if (!isSameAuthContext(existing.auth, auth)) {
         throw new SessionAuthMismatchError();
       }
       existing.lastActivityAt = Date.now();
@@ -280,7 +284,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       if (req.method === 'DELETE') {
         if (sessionId && streamableSessions.has(sessionId)) {
           const session = streamableSessions.get(sessionId)!;
-          if (session.auth.label !== auth.label) {
+          if (!isSameAuthContext(session.auth, auth)) {
             res.status(403).json({ error: new SessionAuthMismatchError().message });
             return;
           }
@@ -293,7 +297,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
         }
         if (sessionId && sseSessions.has(sessionId)) {
           const sseSession = sseSessions.get(sessionId)!;
-          if (sseSession.auth.label !== auth.label) {
+          if (!isSameAuthContext(sseSession.auth, auth)) {
             res.status(403).json({ error: new SessionAuthMismatchError().message });
             return;
           }
@@ -346,14 +350,11 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
 
   const handleSseConnection = async (req: express.Request, res: express.Response) => {
     const auth = authFromResponse(res);
-    const forwardedProto = req.headers['x-forwarded-proto'];
-    const forwardedHost = req.headers['x-forwarded-host'];
-    const baseUrl =
-      forwardedProto && forwardedHost
-        ? `${forwardedProto}://${forwardedHost}`
-        : process.env.PUBLIC_URL?.trim()
-        ? getPublicUrl()
-        : `${req.protocol}://${req.get('host') || `localhost:${getPort()}`}`;
+    // Prefer an explicit public URL; otherwise derive from req.protocol/host,
+    // which honour TRUST_PROXY instead of trusting raw forwarding headers.
+    const baseUrl = process.env.PUBLIC_URL?.trim()
+      ? getPublicUrl()
+      : `${req.protocol}://${req.get('host') || `localhost:${getPort()}`}`;
 
     logger.info('[mcp-sse] New SSE stream');
 
@@ -390,7 +391,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   // Public health endpoint (detailed telemetry only when unguarded or authorized)
   app.get(['/health', '/status'], (req, res) => {
     const accounts = listWhatsAppAccountStatuses();
-    if (!resolveRequestAuth(req, apiKey)) {
+    if (!canSeeDetailedHealth(req)) {
       res.json({
         status: 'online',
         service: 'relaydesk',
@@ -519,17 +520,19 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   // The /profiles shell is intentionally public: the client-side Auth Wall
   // renders before any authenticated API or SSE request is opened.
 
-  // Serve extracted CRM UI assets at /profiles
-  app.get('/profiles', (_req, res) => {
+  // Serve extracted CRM UI assets at /profiles. Every HTML entry point uses
+  // the rendered shell (demo flag, asset versions, no-store); static serving
+  // skips directory indexing so raw index.html cannot bypass the shell.
+  app.get(['/profiles', '/profiles/', '/profiles/index.html'], (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
       const html = renderProfilesShell(publicDir);
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.type('html').send(html);
     } catch {
       res.sendFile(path.join(publicDir, 'index.html'));
     }
   });
-  app.use('/profiles', express.static(publicDir));
+  app.use('/profiles', express.static(publicDir, { index: false }));
 
   app.get('/media/:messageId', async (req, res) => {
     const { messageId } = req.params;
@@ -539,14 +542,19 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
         : typeof req.query.account === 'string'
         ? req.query.account
         : undefined;
-    const result = await downloadAndSaveMedia(messageId, accountId);
-    if (!result.success || !result.filePath) {
-      res.status(404).json({ error: result.error || 'Media not found or failed to decrypt' });
-      return;
+    try {
+      const result = await downloadAndSaveMedia(messageId, accountId);
+      if (!result.success || !result.filePath) {
+        res.status(404).json({ error: result.error || 'Media not found or failed to decrypt' });
+        return;
+      }
+      res.setHeader('Content-Type', result.mimetype || 'application/octet-stream');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.sendFile(result.filePath);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(/^Unknown account\b/i.test(message) ? 400 : 500).json({ error: message });
     }
-    res.setHeader('Content-Type', result.mimetype || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.sendFile(result.filePath);
   });
 
   registerQrRoute(app);
@@ -582,7 +590,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       return;
     }
 
-    if (!resolveRequestAuth(req, apiKey)) {
+    if (!canSeeDetailedHealth(req)) {
       res.json({
         status: 'online',
         service: 'relaydesk',
@@ -655,7 +663,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       res.status(404).json({ error: 'Session not found or expired' });
       return;
     }
-    if (session.auth.label !== authFromResponse(res).label) {
+    if (!isSameAuthContext(session.auth, authFromResponse(res))) {
       res.status(403).json({ error: new SessionAuthMismatchError().message });
       return;
     }

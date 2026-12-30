@@ -99,13 +99,21 @@ export function createScopedAuthMiddleware(): express.RequestHandler {
       return;
     }
     const auth = resolveRequestAuth(req);
-    if (!auth) {
+    // When browser/CRM auth is configured (CRM_PASSWORD, stored password or
+    // API_KEYS), absence of API keys must never open MCP transports. Only a
+    // genuinely unconfigured workspace may use the anonymous local context.
+    if (!auth || (auth.source === 'open' && isCrmAuthRequired())) {
       res.status(401).json({ error: 'Unauthorized' });
       return;
     }
     res.locals.auth = auth;
     next();
   };
+}
+
+/** Session ownership: a context is the same only when label and source match. */
+export function isSameAuthContext(a: AuthContext, b: AuthContext): boolean {
+  return a.label === b.label && a.source === b.source;
 }
 
 function requiredScopeForMethod(req: express.Request): ApiScope {

@@ -19,6 +19,8 @@ export const ALL_SCOPES: readonly ApiScope[] = ['read', 'draft', 'send', 'admin'
 const SCOPE_RANK: Record<ApiScope, number> = { read: 1, draft: 2, send: 3, admin: 4 };
 const MIN_TOKEN_LENGTH = 8;
 const LABEL_PATTERN = /^[A-Za-z0-9_.-]+$/;
+/** Labels owned by built-in auth identities; API_KEYS entries may not reuse them. */
+const RESERVED_LABELS = new Set(['api-key', 'crm-session', 'anonymous']);
 
 export interface ParsedApiKey {
   label: string;
@@ -77,6 +79,7 @@ export function parseApiKeys(raw: string | undefined): ParsedApiKey[] {
     const scopePart = trimmed.slice(first + 1, second).trim();
     const token = trimmed.slice(second + 1).trim();
     if (!LABEL_PATTERN.test(label)) continue;
+    if (RESERVED_LABELS.has(label.toLowerCase())) continue;
     if (token.length < MIN_TOKEN_LENGTH) continue;
 
     const requested = scopePart

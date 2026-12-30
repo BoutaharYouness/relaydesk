@@ -213,6 +213,25 @@ export function getRateLimitRpm(): number {
 }
 
 /**
+ * Express "trust proxy" setting. Defaults to trusting only loopback proxies so
+ * local reverse proxies (Caddy, Nginx, Traefik on the same host) supply the
+ * real client IP for rate limiting and login lockout without allowing direct
+ * remote clients to spoof X-Forwarded-For. Set TRUST_PROXY=false when RelayDesk
+ * is exposed directly, a hop count (e.g. 1), or any value Express accepts.
+ */
+export type TrustProxySetting = boolean | number | string;
+
+export function getTrustProxy(): TrustProxySetting {
+  const raw = process.env.TRUST_PROXY?.trim() || '';
+  if (!raw) return 'loopback';
+  const lower = raw.toLowerCase();
+  if (['false', 'off', 'no', 'none', 'disabled'].includes(lower)) return false;
+  if (['true', 'on', 'yes', 'all'].includes(lower)) return true;
+  if (/^\d+$/.test(raw)) return Number.parseInt(raw, 10);
+  return raw;
+}
+
+/**
  * Whether outbound media fetching (`send_media`) may request loopback/private IPs.
  * Defaults to false for SSRF safety; cloud metadata endpoints are always blocked.
  */

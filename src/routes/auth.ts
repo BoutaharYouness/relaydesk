@@ -19,13 +19,12 @@ import {
 export const LOGIN_MAX_FAILED_ATTEMPTS = 5;
 export const LOGIN_LOCKOUT_WINDOW_MS = 15 * 60 * 1000;
 
-/** Client IP for the login limiter; trusts a proxy-supplied first X-Forwarded-For hop. */
+/**
+ * Client IP for the login limiter. Uses Express's req.ip, which honours the
+ * configured "trust proxy" setting: the rightmost proxy-appended X-Forwarded-For
+ * hop is used behind a trusted local proxy, and direct clients cannot spoof it.
+ */
 export function getClientIp(req: express.Request): string {
-  const forwarded = req.headers?.['x-forwarded-for'];
-  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
-  if (typeof raw === 'string' && raw.trim()) {
-    return raw.split(',')[0].trim();
-  }
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 

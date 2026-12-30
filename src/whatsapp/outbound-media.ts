@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AnyMessageContent } from '@whiskeysockets/baileys';
 import { isOutboundMediaPrivateIpsAllowed } from '../config.js';
-import { assertSafeOutboundHttpUrl } from '../middleware/url-safety.js';
+import { fetchSafeOutboundUrl } from '../middleware/url-safety.js';
 
 export type OutboundMediaType = 'image' | 'video' | 'audio' | 'document';
 
@@ -108,16 +108,17 @@ export async function loadOutboundMedia(
   let headerMime: string | undefined;
 
   if (/^https?:\/\//i.test(trimmed)) {
-    assertSafeOutboundHttpUrl(trimmed, {
-      allowPrivateIps: isOutboundMediaPrivateIpsAllowed(),
-      label: 'Media URL',
-    });
+    const allowPrivateIps = isOutboundMediaPrivateIpsAllowed();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? 30_000);
     try {
       let response: Response;
       try {
-        response = await fetch(trimmed, { signal: controller.signal, redirect: 'follow' });
+        response = await fetchSafeOutboundUrl(
+          trimmed,
+          { signal: controller.signal },
+          { allowPrivateIps, label: 'Media URL' }
+        );
       } catch (err) {
         if (controller.signal.aborted) throw new Error('Downloading the media URL timed out.');
         throw err;

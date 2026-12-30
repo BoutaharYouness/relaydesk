@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { isWebhookPrivateIpsAllowed } from './config.js';
 import { getDatabase } from './db/index.js';
-import { assertSafeOutboundHttpUrl } from './middleware/url-safety.js';
+import { assertSafeOutboundHttpUrl, fetchSafeOutboundUrl } from './middleware/url-safety.js';
 import {
   APP_EVENT_TYPES,
   eventMatchesFilter,
@@ -636,13 +636,21 @@ export async function deliverWebhookDelivery(
   }
 
   try {
-    const response = await fetchImpl(endpoint.url, {
-      method: 'POST',
-      headers,
-      body: delivery.payload,
-      redirect: endpoint.bearer_token ? 'error' : 'follow',
-      signal: AbortSignal.timeout(getWebhookTimeoutMs()),
-    });
+    const response = await fetchSafeOutboundUrl(
+      endpoint.url,
+      {
+        method: 'POST',
+        headers,
+        body: delivery.payload,
+        signal: AbortSignal.timeout(getWebhookTimeoutMs()),
+      },
+      {
+        allowPrivateIps: isWebhookPrivateIpsAllowed(),
+        label: 'webhook url',
+        followRedirects: !endpoint.bearer_token,
+        fetchImpl,
+      }
+    );
     await response.arrayBuffer().catch(() => undefined);
     if (response.status >= 200 && response.status < 300) {
       db.prepare(

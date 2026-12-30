@@ -136,12 +136,11 @@ export function isValidCrmSessionCookie(req: express.Request): boolean {
   return getCrmSessionFromRequest(req) !== null;
 }
 
-/** Secure cookies when the public URL is HTTPS or a proxy reports HTTPS. */
+/** Secure cookies when the public URL is HTTPS or a trusted proxy reports HTTPS. */
 export function isSecureRequest(req?: express.Request): boolean {
   if (getPublicUrl().startsWith('https://')) return true;
-  const raw = req?.headers?.['x-forwarded-proto'];
-  const proto = Array.isArray(raw) ? raw[0] : raw;
-  return typeof proto === 'string' && proto.split(',')[0].trim().toLowerCase() === 'https';
+  // req.secure honours Express's "trust proxy" setting (TRUST_PROXY).
+  return req?.secure === true;
 }
 
 export function buildCrmSessionCookie(

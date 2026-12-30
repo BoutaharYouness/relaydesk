@@ -2,10 +2,32 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
+import { loadEnv } from './env.mjs';
+
+loadEnv();
 
 function arg(name) {
-  const index = process.argv.indexOf(name);
-  return index >= 0 ? process.argv[index + 1] : undefined;
+  const eqPrefix = `${name}=`;
+  for (let i = 2; i < process.argv.length; i += 1) {
+    const token = process.argv[i];
+    if (token === name) {
+      const value = process.argv[i + 1];
+      if (!value || value.startsWith('--')) {
+        console.error(`Missing value for ${name}.`);
+        process.exit(1);
+      }
+      return value;
+    }
+    if (token.startsWith(eqPrefix)) {
+      const value = token.slice(eqPrefix.length);
+      if (!value) {
+        console.error(`Missing value for ${name}.`);
+        process.exit(1);
+      }
+      return value;
+    }
+  }
+  return undefined;
 }
 
 function defaultDbPath() {

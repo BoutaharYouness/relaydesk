@@ -1,11 +1,64 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
+import { loadEnv } from './env.mjs';
+
+loadEnv();
+
+function runningPidFromFile(pidPath) {
+  try {
+    const raw = fs.readFileSync(pidPath, 'utf8').trim();
+    const pid = Number.parseInt(raw, 10);
+    if (!Number.isInteger(pid) || pid <= 0) return null;
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return null;
+  }
+}
+
+function assertServiceStopped() {
+  const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = new Set([
+    path.join(process.cwd(), '.relaydesk.pid'),
+    path.resolve(scriptDir, '..', '.relaydesk.pid'),
+  ]);
+  for (const pidPath of candidates) {
+    const pid = runningPidFromFile(pidPath);
+    if (pid) {
+      console.error(
+        `RelayDesk appears to be running (pid ${pid} from ${pidPath}). ` +
+          'Stop relaydesk.service or the background process before restoring the database.'
+      );
+      process.exit(1);
+    }
+  }
+}
 
 function arg(name) {
-  const index = process.argv.indexOf(name);
-  return index >= 0 ? process.argv[index + 1] : undefined;
+  const eqPrefix = `${name}=`;
+  for (let i = 2; i < process.argv.length; i += 1) {
+    const token = process.argv[i];
+    if (token === name) {
+      const value = process.argv[i + 1];
+      if (!value || value.startsWith('--')) {
+        console.error(`Missing value for ${name}.`);
+        process.exit(1);
+      }
+      return value;
+    }
+    if (token.startsWith(eqPrefix)) {
+      const value = token.slice(eqPrefix.length);
+      if (!value) {
+        console.error(`Missing value for ${name}.`);
+        process.exit(1);
+      }
+      return value;
+    }
+  }
+  return undefined;
 }
 
 const args = process.argv.slice(2);
@@ -13,6 +66,8 @@ const positional = [];
 for (let i = 0; i < args.length; i += 1) {
   if (args[i] === '--db') {
     i += 1;
+  } else if (args[i].startsWith('--db=')) {
+    // handled by arg()
   } else if (!args[i].startsWith('--')) {
     positional.push(args[i]);
   }
@@ -33,6 +88,8 @@ if (!fs.existsSync(backupPath)) {
   console.error(`Backup not found: ${backupPath}`);
   process.exit(1);
 }
+
+assertServiceStopped();
 
 const target =
   path.resolve(arg('--db') || process.env.DB_PATH ||
@@ -60,6 +117,14 @@ try {
       current.close();
     }
     console.error(`Current database saved as ${safety}`);
+  }
+
+  // Replace the target from a clean slate. A stopped WAL-mode database can
+  // leave -wal/-shm/-journal files behind; if they survive, SQLite may replay
+  // them over the restored database. The safety copy above is already complete.
+  fs.rmSync(target, { force: true });
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    fs.rmSync(`${target}${suffix}`, { force: true });
   }
 
   await check.backup(target);

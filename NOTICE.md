@@ -24,7 +24,6 @@ Platforms, Inc.
 | `express-rate-limit` | MIT | Auth endpoint rate limiting |
 | `pino` | MIT | Structured JSON logging |
 | `qrcode-terminal` | Apache-2.0 | Local QR matrix encoder (used to render inline SVG) |
-| `link-preview-js` | MIT | Optional link preview helper |
 | `zod` | MIT | Runtime schema validation for MCP tools and prompts |
 
 ## Trademark Notice

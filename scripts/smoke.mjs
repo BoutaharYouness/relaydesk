@@ -28,6 +28,11 @@ try {
   const health = await healthResponse.json();
   if (health.status !== 'online') throw new Error(`/health status is ${health.status}`);
 
+  const readyResponse = await fetchWithTimeout(`${base}/ready`);
+  if (!readyResponse.ok) throw new Error(`/ready returned HTTP ${readyResponse.status}`);
+  const ready = await readyResponse.json();
+  if (ready.status !== 'ready') throw new Error(`/ready status is ${ready.status}`);
+
   const profilesResponse = await fetchWithTimeout(`${base}/profiles`);
   if (!profilesResponse.ok) throw new Error(`/profiles returned HTTP ${profilesResponse.status}`);
   if (!String(profilesResponse.headers.get('content-type') || '').includes('text/html')) {
@@ -54,6 +59,7 @@ try {
         ok: true,
         base_url: base,
         health: health.status,
+        ready: ready.status,
         tools: tools.tools.length,
       },
       null,

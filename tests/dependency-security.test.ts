@@ -63,4 +63,14 @@ describe('dependency security baseline', () => {
     atLeast(versionAt('ws'), '8.23.0');
     atLeast(versionAt('hono'), '4.13.26');
   });
+
+  it('keeps better-sqlite3 within the Baileys peer range and Node 20/22 support', () => {
+    // Baileys 7.3.x accepts ^11.0.0 || ^12.11.1, and better-sqlite3 13+
+    // requires Node >=22, which would break the supported Node 20 runtime.
+    const declared = packageJson.dependencies?.['better-sqlite3'] ?? '';
+    assert.match(declared, /^\^12\./);
+    const version = versionAt('better-sqlite3');
+    assert.equal(versionParts(version)[0], 12);
+    atLeast(version, '12.11.1');
+  });
 });

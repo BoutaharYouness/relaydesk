@@ -3,6 +3,8 @@ import { formatMessageForMcp, getReactionSummaries } from '../mcp/formatters.js'
 import {
   cleanupAndRecoverRealPhoneNumbers,
   cleanupCorruptedChatNames,
+  getPrimaryAccountId,
+  resolveAccountIdFromDb,
 } from '../db/index.js';
 import {
   CORE_PROFILE_LABELS,
@@ -19,10 +21,32 @@ import {
 } from '../profiles/index.js';
 import { getContactAvatarPath } from '../whatsapp/index.js';
 
+function accountFrom(raw: unknown, allowAll = true): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const resolved = resolveAccountIdFromDb(raw.trim());
+  if (resolved === 'all') {
+    if (allowAll) return undefined;
+    throw new Error('Choose a specific account.');
+  }
+  return resolved;
+}
+
+function errorStatus(err: unknown): number {
+  const message = err instanceof Error ? err.message : String(err);
+  if (/^Unknown account\b/i.test(message) || /Choose a specific account/i.test(message)) {
+    return 400;
+  }
+  return 500;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 export function registerProfileRoutes(app: express.Express): void {
   app.get('/api/profiles', (req, res) => {
     try {
-      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const accountId = accountFrom(req.query.account_id);
       const label = typeof req.query.label === 'string' ? req.query.label : undefined;
       const query = typeof req.query.q === 'string' ? req.query.q : undefined;
       const isGroup =
@@ -57,7 +81,7 @@ export function registerProfileRoutes(app: express.Express): void {
         profiles,
       });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
@@ -65,12 +89,11 @@ export function registerProfileRoutes(app: express.Express): void {
   app.post('/api/profiles/backfill', express.json(), (req, res) => {
     try {
       const limit = Math.min(Math.max(1, Number(req.body?.limit) || 40), 200);
-      const accountId =
-        typeof req.body?.account_id === 'string' ? req.body.account_id : undefined;
+      const accountId = accountFrom(req.body?.account_id);
       const result = backfillTopProfiles(limit, accountId);
       res.json({ status: 'ok', ...result });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
@@ -79,7 +102,7 @@ export function registerProfileRoutes(app: express.Express): void {
       const result = cleanupCorruptedChatNames();
       res.json({ status: 'ok', ...result });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
@@ -88,7 +111,7 @@ export function registerProfileRoutes(app: express.Express): void {
       const result = cleanupAndRecoverRealPhoneNumbers();
       res.json({ status: 'ok', ...result });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
@@ -96,8 +119,7 @@ export function registerProfileRoutes(app: express.Express): void {
     try {
       const primaryJid = String(req.body?.primary_jid || '');
       const secondaryJid = String(req.body?.secondary_jid || '');
-      const accountId =
-        typeof req.body?.account_id === 'string' ? req.body.account_id : undefined;
+      const accountId = accountFrom(req.body?.account_id);
       if (!primaryJid || !secondaryJid || primaryJid === secondaryJid) {
         res.status(400).json({ error: 'Valid primary_jid and secondary_jid are required' });
         return;
@@ -109,7 +131,7 @@ export function registerProfileRoutes(app: express.Express): void {
       }
       res.json({ status: 'merged', profile: merged });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
@@ -152,8 +174,8 @@ export function registerProfileRoutes(app: express.Express): void {
 
   app.get('/api/profiles/:jid', (req, res) => {
     try {
-      const jid = decodeURIComponent(req.params.jid);
-      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const jid = req.params.jid;
+      const accountId = accountFrom(req.query.account_id);
       const profile = getProfileByJid(jid, accountId);
       if (!profile) {
         res.status(404).json({ error: 'Profile not found' });
@@ -164,14 +186,14 @@ export function registerProfileRoutes(app: express.Express): void {
         core_labels: CORE_PROFILE_LABELS,
       });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
   app.get('/api/profiles/:jid/avatar', async (req, res) => {
     try {
-      const jid = decodeURIComponent(req.params.jid);
-      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const jid = req.params.jid;
+      const accountId = accountFrom(req.query.account_id);
       const avatarPath = await getContactAvatarPath(jid, accountId);
       if (!avatarPath) {
         res.status(404).end();
@@ -179,15 +201,19 @@ export function registerProfileRoutes(app: express.Express): void {
       }
       res.setHeader('Cache-Control', 'private, no-store');
       res.sendFile(avatarPath);
-    } catch {
+    } catch (err: unknown) {
+      if (errorStatus(err) === 400) {
+        res.status(400).json({ error: errorMessage(err) });
+        return;
+      }
       res.status(404).end();
     }
   });
 
   app.get('/api/profiles/:jid/messages', (req, res) => {
     try {
-      const jid = decodeURIComponent(req.params.jid);
-      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const jid = req.params.jid;
+      const accountId = accountFrom(req.query.account_id);
       const limit = Math.min(Math.max(1, Number(req.query.limit) || 40), 100);
       const messages = getProfileRecentMessages(jid, limit, accountId);
       const profile = getProfileByJid(jid, accountId);
@@ -202,15 +228,15 @@ export function registerProfileRoutes(app: express.Express): void {
         })),
       });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
   // Exact structure of the MCP get_writing_brief tool, for the UI's View Brief modal.
   app.get('/api/profiles/:jid/brief', (req, res) => {
     try {
-      const jid = decodeURIComponent(req.params.jid);
-      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const jid = req.params.jid;
+      const accountId = accountFrom(req.query.account_id);
       const profile = getProfileByJid(jid, accountId);
       if (!profile) {
         res.status(404).json({ error: 'Profile not found' });
@@ -221,7 +247,7 @@ export function registerProfileRoutes(app: express.Express): void {
       const reactionSummaries = getReactionSummaries(messages);
       res.json({
         target: {
-          account_id: profile.account_id || accountId || 'default',
+          account_id: profile.account_id || accountId || getPrimaryAccountId(),
           jid: profile.jid,
           display_name: profile.display_name || null,
           is_group: Boolean(profile.is_group),
@@ -240,20 +266,18 @@ export function registerProfileRoutes(app: express.Express): void {
         ),
       });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
   app.put('/api/profiles/:jid', express.json(), (req, res) => {
     try {
-      const jid = decodeURIComponent(req.params.jid);
+      const jid = req.params.jid;
       const body = req.body || {};
       const accountId =
-        typeof body.account_id === 'string'
-          ? body.account_id
-          : typeof req.query.account_id === 'string'
-          ? req.query.account_id
-          : 'default';
+        accountFrom(body.account_id, false) ??
+        accountFrom(req.query.account_id, false) ??
+        getPrimaryAccountId();
       const updated = upsertProfileSmartMerge({
         account_id: accountId,
         jid,
@@ -276,15 +300,15 @@ export function registerProfileRoutes(app: express.Express): void {
       });
       res.json({ status: 'saved', profile: enrichProfileForUi(updated, true) });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
   app.post('/api/profiles/:jid/hide', express.json(), (req, res) => {
     try {
-      const jid = decodeURIComponent(req.params.jid);
+      const jid = req.params.jid;
       const hidden = Boolean(req.body?.hidden);
-      const accountId = typeof req.body?.account_id === 'string' ? req.body.account_id : undefined;
+      const accountId = accountFrom(req.body?.account_id);
       const updated = setProfileHidden(jid, hidden, accountId);
       if (!updated) {
         res.status(404).json({ error: 'Profile not found' });
@@ -292,14 +316,14 @@ export function registerProfileRoutes(app: express.Express): void {
       }
       res.json({ status: 'ok', profile: enrichProfileForUi(updated, true) });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 
   app.post('/api/profiles/:jid/rebuild', (req, res) => {
     try {
-      const jid = decodeURIComponent(req.params.jid);
-      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const jid = req.params.jid;
+      const accountId = accountFrom(req.query.account_id);
       const { profile } = rebuildContactProfile(jid, { markNeedsAiRefresh: true, accountId });
       if (!profile) {
         res.status(404).json({ error: 'No chat or messages found for this JID' });
@@ -307,7 +331,7 @@ export function registerProfileRoutes(app: express.Express): void {
       }
       res.json({ status: 'rebuilt', profile: enrichProfileForUi(profile, true) });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
     }
   });
 }

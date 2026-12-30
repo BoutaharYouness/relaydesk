@@ -64,7 +64,7 @@ export function registerAccountRoutes(
 
   app.put('/api/accounts/:id', express.json(), (req, res) => {
     try {
-      const id = decodeURIComponent(req.params.id);
+      const id = req.params.id;
       const patch: { label?: string; is_primary?: boolean } = {};
       if (typeof req.body?.label === 'string' && req.body.label.trim()) {
         patch.label = req.body.label.trim();
@@ -85,7 +85,7 @@ export function registerAccountRoutes(
 
   app.post('/api/accounts/:id/reconnect', async (req, res) => {
     try {
-      const id = decodeURIComponent(req.params.id);
+      const id = req.params.id;
       const live = await reconnectWhatsAppAccount(id);
       res.json({ status: 'reconnecting', live: presentAccountStatus(live) });
     } catch (err: unknown) {
@@ -97,7 +97,7 @@ export function registerAccountRoutes(
   // Mounted before the generic account routes; authenticated with the rest of /api/*.
   app.get('/api/accounts/:id/qr.svg', (req, res) => {
     try {
-      const id = decodeURIComponent(req.params.id);
+      const id = req.params.id;
       const payload = readCurrentQr(id);
       if (!payload) {
         res.status(404).json({ error: 'No pairing QR is available for this account.' });
@@ -113,7 +113,7 @@ export function registerAccountRoutes(
 
   app.delete('/api/accounts/:id', async (req, res) => {
     try {
-      const id = decodeURIComponent(req.params.id);
+      const id = req.params.id;
       const result = await removeWhatsAppAccount(id);
       res.json({ status: 'deleted', ...result });
     } catch (err: unknown) {

@@ -58,13 +58,16 @@ export function resolveAccountIdFromDb(identifier?: string | null): string {
 
   const digits = trimmed.replace(/\D/g, '');
   if (digits.length >= 4) {
-    const byPhone = db
-      .prepare('SELECT id FROM whatsapp_accounts WHERE phone_number LIKE ?')
-      .get(`%${digits}%`) as { id: string } | undefined;
+    const accounts = db
+      .prepare('SELECT id, phone_number FROM whatsapp_accounts')
+      .all() as Array<{ id: string; phone_number: string | null }>;
+    const byPhone = accounts.find(
+      (acct) => (acct.phone_number || '').replace(/\D/g, '') === digits
+    );
     if (byPhone) return byPhone.id;
   }
 
-  return getPrimaryAccountId();
+  throw new Error(`Unknown account "${trimmed}".`);
 }
 
 export function createAccountRecord(label: string, customId?: string): WhatsAppAccount {

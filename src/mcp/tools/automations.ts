@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { getPrimaryAccountId } from '../../db/index.js';
 import {
   createAutomationRule,
   deleteAutomationRule,
@@ -199,7 +200,7 @@ export function registerAutomationTools(server: McpServer, ctx: McpToolContext):
         let sampleAccount: string | undefined;
         if (account) {
           const acct = ctx.resolveAcct(account);
-          sampleAccount = acct === 'all' ? 'default' : acct;
+          sampleAccount = acct === 'all' ? getPrimaryAccountId() : acct;
         }
         const result = testAutomationRule(rule_id, {
           text,

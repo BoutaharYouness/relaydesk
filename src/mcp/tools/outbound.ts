@@ -54,6 +54,11 @@ export function registerOutboundTools(server: McpServer, ctx: McpToolContext): v
         const acctId = ctx.resolveAcct(account);
         if (acctId === 'all') throw new Error('set_outbound_opt_out needs a specific account, not "all".');
         const resolved = normalizePhoneNumber(recipient, acctId);
+        if (!resolved.jid.includes('@')) {
+          throw new Error(
+            `Could not resolve "${recipient}" to a WhatsApp contact, group, phone number, or JID.`
+          );
+        }
         if (opted_out) setOptOut(acctId, resolved.jid, reason);
         else clearOptOut(acctId, resolved.jid);
         return jsonToolResult({

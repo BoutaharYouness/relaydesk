@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { normalizePhoneNumber } from '../../db/index.js';
+import { getPrimaryAccountId, normalizePhoneNumber } from '../../db/index.js';
 import { isDemoMode } from '../../config.js';
 import { getEmbeddingStatus } from '../../embeddings.js';
 import {
@@ -53,7 +53,7 @@ export function registerSemanticTools(server: McpServer, ctx: McpToolContext): v
       try {
         const acctId = ctx.resolveAcct(account);
         const accountId = acctId === 'all' ? undefined : acctId;
-        const chatJid = resolveOptionalChat(chat, accountId || 'default');
+        const chatJid = resolveOptionalChat(chat, accountId || getPrimaryAccountId());
         const result = await semanticSearch({
           query,
           limit: limit || 10,
@@ -93,7 +93,7 @@ export function registerSemanticTools(server: McpServer, ctx: McpToolContext): v
       try {
         const acctId = ctx.resolveAcct(account);
         const accountId = acctId === 'all' ? undefined : acctId;
-        const chatJid = resolveOptionalChat(chat, accountId || 'default');
+        const chatJid = resolveOptionalChat(chat, accountId || getPrimaryAccountId());
         const indexed = await indexSemanticMemory({
           accountId,
           chatJid,

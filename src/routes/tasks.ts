@@ -1,5 +1,9 @@
 import express from 'express';
-import { normalizePhoneNumber, resolveAccountIdFromDb } from '../db/index.js';
+import {
+  getPrimaryAccountId,
+  normalizePhoneNumber,
+  resolveAccountIdFromDb,
+} from '../db/index.js';
 import {
   completeTask,
   countOpenTasks,
@@ -35,6 +39,7 @@ function messageOf(err: unknown): string {
 function statusOf(err: unknown): number {
   const message = messageOf(err);
   if (/not found/i.test(message)) return 404;
+  if (/^Unknown account\b/i.test(message)) return 400;
   if (/non-empty|cancelled and cannot|needs a resolved|invalid task status/i.test(message)) {
     return 409;
   }
@@ -91,7 +96,10 @@ export function registerTaskRoutes(app: express.Express): void {
       const accountId = accountFrom(req.query.account_id);
       let chatJid: string | undefined;
       if (typeof req.query.chat === 'string' && req.query.chat.trim()) {
-        const resolved = normalizePhoneNumber(req.query.chat.trim(), accountId || 'default');
+        const resolved = normalizePhoneNumber(
+          req.query.chat.trim(),
+          accountId || getPrimaryAccountId()
+        );
         if (!resolved.jid.includes('@')) {
           res.status(400).json({ error: `Could not resolve chat "${req.query.chat}".` });
           return;
@@ -122,7 +130,7 @@ export function registerTaskRoutes(app: express.Express): void {
         })),
       });
     } catch (err) {
-      res.status(500).json({ error: messageOf(err) });
+      res.status(statusOf(err)).json({ error: messageOf(err) });
     }
   });
 

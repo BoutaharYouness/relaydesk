@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import {
   getDatabase,
+  getPrimaryAccountId,
   findChat,
   normalizePhoneNumber,
   collectKnownOwnerNames,
@@ -733,7 +734,10 @@ export function rebuildContactProfile(
   options?: { markNeedsAiRefresh?: boolean; accountId?: string }
 ): { profile: ContactProfile | null; recentMessages: ChatMessage[] } {
   const db = getDatabase();
-  const accountId = options?.accountId && options.accountId !== 'all' ? options.accountId : 'default';
+  const accountId =
+    options?.accountId && options.accountId !== 'all'
+      ? options.accountId
+      : getPrimaryAccountId();
   const existing = getProfileByJid(identifier, accountId);
   const chat = findChat(identifier, accountId);
   const targetJid = existing
@@ -1098,7 +1102,8 @@ export function getProfileRecentMessages(
   accountId?: string
 ): ChatMessage[] {
   const db = getDatabase();
-  const effectiveAccountId = accountId && accountId !== 'all' ? accountId : 'default';
+  const effectiveAccountId =
+    accountId && accountId !== 'all' ? accountId : getPrimaryAccountId();
   const jids = getAllJidsForProfile(jid, effectiveAccountId);
   const placeholders = jids.map(() => '?').join(',');
   const effectiveLimit = Math.min(Math.max(1, limit), 100);
@@ -1116,7 +1121,8 @@ export function mergeContactProfiles(
   accountId?: string
 ): ContactProfile | null {
   if (!primaryJid || !secondaryJid || primaryJid === secondaryJid) return null;
-  const effectiveAccountId = accountId && accountId !== 'all' ? accountId : 'default';
+  const effectiveAccountId =
+    accountId && accountId !== 'all' ? accountId : getPrimaryAccountId();
   const primary = getProfileByJid(primaryJid, effectiveAccountId);
   const secondary = getProfileByJid(secondaryJid, effectiveAccountId);
   if (!primary || !secondary || primary.jid === secondary.jid) return null;

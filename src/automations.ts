@@ -522,8 +522,8 @@ function applyAutomationAction(
         if (!chatJid) return { type: action.type, status: 'skipped', detail: 'No chat JID' };
         const db = getDatabase();
         const profile = db
-          .prepare('SELECT custom_tags FROM contact_profiles WHERE jid = ?')
-          .get(chatJid) as { custom_tags: string } | undefined;
+          .prepare('SELECT custom_tags FROM contact_profiles WHERE account_id = ? AND jid = ?')
+          .get(accountId, chatJid) as { custom_tags: string } | undefined;
         if (!profile) {
           return { type: action.type, status: 'skipped', detail: 'No profile for chat' };
         }
@@ -538,11 +538,9 @@ function applyAutomationAction(
           return { type: action.type, status: 'applied', detail: 'Tag already present' };
         }
         tags.push(action.tag);
-        db.prepare('UPDATE contact_profiles SET custom_tags = ?, updated_at = ? WHERE jid = ?').run(
-          JSON.stringify(tags),
-          now,
-          chatJid
-        );
+        db.prepare(
+          'UPDATE contact_profiles SET custom_tags = ?, updated_at = ? WHERE account_id = ? AND jid = ?'
+        ).run(JSON.stringify(tags), now, accountId, chatJid);
         return { type: action.type, status: 'applied', detail: action.tag };
       }
       case 'create_reminder': {
@@ -606,7 +604,7 @@ export function processAutomationEvent(
 
   for (const rule of rules) {
     if (rule.trigger_type !== trigger) continue;
-    if (rule.account_id && event.account_id && rule.account_id !== event.account_id) continue;
+    if (rule.account_id && rule.account_id !== event.account_id) continue;
     if (!evaluateAutomationConditions(rule.conditions, event)) continue;
 
     if (options.dryRun) {
@@ -620,7 +618,7 @@ export function processAutomationEvent(
       continue;
     }
 
-    const eventKey = `${event.type}:${String(event.data.message_id ?? event.id)}`;
+    const eventKey = `${event.account_id ?? ''}:${event.type}:${String(event.data.message_id ?? event.id)}`;
     const existing = db
       .prepare('SELECT id FROM automation_runs WHERE rule_id = ? AND event_key = ?')
       .get(rule.id, eventKey) as { id: number } | undefined;

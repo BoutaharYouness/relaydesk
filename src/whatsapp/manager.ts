@@ -336,17 +336,22 @@ export async function downloadAndSaveMedia(messageId: string, accountIdentifier?
     }
 
     const { mediaDir } = ensureDirectories();
-    const targetPath = path.join(mediaDir, filename);
+    const accountSafe = String(row.account_id || 'default').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const messageSafe = String(messageId).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const fileBase = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const targetPath = path.join(mediaDir, `${accountSafe}__${messageSafe}__${fileBase}`);
+    const legacyPath = path.join(mediaDir, filename);
     const accountQuery = row.account_id
       ? `?account_id=${encodeURIComponent(row.account_id)}`
       : '';
     const mediaUrl = `${getPublicUrl()}/media/${encodeURIComponent(messageId)}${accountQuery}`;
 
-    if (fs.existsSync(targetPath)) {
-      const stats = fs.statSync(targetPath);
+    for (const existingPath of [targetPath, legacyPath]) {
+      if (!fs.existsSync(existingPath)) continue;
+      const stats = fs.statSync(existingPath);
       return {
         success: true,
-        filePath: targetPath,
+        filePath: existingPath,
         mimetype,
         fileSize: stats.size,
         fileName: filename,
@@ -391,18 +396,27 @@ export async function getContactAvatarPath(
   }
 
   const safeName = jid.replace(/[^a-zA-Z0-9._-]/g, '_');
-  const targetPath = path.join(avatarsDir, `${safeName}.jpg`);
+  // Scope the cache file by account so the same JID on two accounts cannot
+  // overwrite or serve each other's avatar.
+  const safeAccount = accountId.replace(/[^a-zA-Z0-9._-]/g, '_');
+  const targetPath = path.join(avatarsDir, `${safeAccount}__${safeName}.jpg`);
+  const legacyPrimaryPath = path.join(avatarsDir, `${safeName}.jpg`);
 
-  try {
-    if (fs.existsSync(targetPath)) {
-      const stats = fs.statSync(targetPath);
+  const readCached = (candidatePath: string): string | null => {
+    try {
+      if (!fs.existsSync(candidatePath)) return null;
+      const stats = fs.statSync(candidatePath);
       if (Date.now() - stats.mtimeMs < AVATAR_CACHE_TTL_MS && stats.size > 0) {
-        return targetPath;
+        return candidatePath;
       }
+    } catch {
+      // Ignore stat failures
     }
-  } catch {
-    // Ignore stat failures
-  }
+    return null;
+  };
+
+  const cached = readCached(targetPath) || (accountId === 'default' ? readCached(legacyPrimaryPath) : null);
+  if (cached) return cached;
 
   const cacheKey = `${accountId}:${jid}`;
   const missingUntil = avatarMissingCache.get(cacheKey);
@@ -410,16 +424,7 @@ export async function getContactAvatarPath(
     return fs.existsSync(targetPath) ? targetPath : null;
   }
 
-  let rt = runtimes.get(accountId);
-  if (!rt?.sock || !rt.status.connected) {
-    for (const candidate of runtimes.values()) {
-      if (candidate.sock && candidate.status.connected) {
-        rt = candidate;
-        break;
-      }
-    }
-  }
-
+  const rt = runtimes.get(accountId);
   if (!rt?.sock || !rt.status.connected) {
     return fs.existsSync(targetPath) ? targetPath : null;
   }
@@ -706,8 +711,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
         if (!chatJid || chatJid === 'status@broadcast') continue;
 
         const senderJid = msg.key.participant || msg.key.remoteJid || '';
-        const text = extractMessageText(msg.message);
-        if (!text) continue;
+        const text = extractMessageText(msg.message) || '[Media Message]';
 
         const rawTimestamp = Number(msg.messageTimestamp);
         const timestamp =
@@ -757,8 +761,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
       if (!chatJid || chatJid === 'status@broadcast') continue;
 
       const senderJid = msg.key.participant || msg.key.remoteJid || '';
-      const text = extractMessageText(msg.message);
-      if (!text) continue;
+      const text = extractMessageText(msg.message) || '[Media Message]';
 
       const rawTimestamp = Number(msg.messageTimestamp);
       const timestamp =
@@ -919,6 +922,9 @@ export async function sendWhatsAppMessage(
   }
 
   const { jid, cleanNumber } = normalizePhoneNumber(recipientIdentifier, accountId);
+  if (!jid.includes('@')) {
+    throw new Error(`Invalid recipient "${recipientIdentifier}": could not resolve to a WhatsApp JID.`);
+  }
   if (isOutboundOptedOut(accountId, jid)) {
     throw new Error(`Recipient ${jid} is opted out of outbound messages.`);
   }
@@ -1008,6 +1014,11 @@ export async function sendWhatsAppMedia(
   }
 
   const { jid, cleanNumber } = normalizePhoneNumber(input.recipientIdentifier, accountId);
+  if (!jid.includes('@')) {
+    throw new Error(
+      `Invalid recipient "${input.recipientIdentifier}": could not resolve to a WhatsApp JID.`
+    );
+  }
   if (isOutboundOptedOut(accountId, jid)) {
     throw new Error(`Recipient ${jid} is opted out of outbound messages.`);
   }

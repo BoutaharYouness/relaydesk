@@ -1,6 +1,11 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { findChat, getChatHistory, getMessageContext } from '../../db/index.js';
+import {
+  findChat,
+  getChatHistory,
+  getMessageContext,
+  getPrimaryAccountId,
+} from '../../db/index.js';
 import { getProfileByJid, toCompactSummary } from '../../profiles/index.js';
 import {
   listConversationMemories,
@@ -42,7 +47,8 @@ export function registerRecallTools(server: McpServer, ctx: McpToolContext): voi
           throw new Error(`Could not resolve "${chat}" to a known conversation.`);
         }
 
-        const accountId = history.chat.account_id || (acctId === 'all' ? 'default' : acctId);
+        const accountId =
+          history.chat.account_id || (acctId === 'all' ? getPrimaryAccountId() : acctId);
         const messages = history.messages;
         const reactions = getReactionSummaries(messages);
         const formatted = messages.map((message) =>

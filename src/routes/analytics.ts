@@ -14,7 +14,8 @@ export function registerAnalyticsRoutes(app: express.Express): void {
       res.setHeader('Cache-Control', 'no-store');
       res.json(getAnalytics({ days, accountId }));
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(/^Unknown account\b/i.test(message) ? 400 : 500).json({ error: message });
     }
   });
 }

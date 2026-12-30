@@ -1,7 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { isDemoMode } from '../../config.js';
-import { findChat, getChatHistory, normalizePhoneNumber } from '../../db/index.js';
+import {
+  findChat,
+  getChatHistory,
+  getPrimaryAccountId,
+  normalizePhoneNumber,
+} from '../../db/index.js';
 import {
   CORE_PROFILE_LABELS,
   listProfiles,
@@ -35,7 +40,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
         if (!profile && !isDemoMode()) {
           profile = rebuildContactProfile(identifier, {
             markNeedsAiRefresh: true,
-            accountId: concreteAcct || 'default',
+            accountId: concreteAcct || getPrimaryAccountId(),
           }).profile;
         }
         if (!profile) {
@@ -127,7 +132,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
     async (args) => {
       try {
         const acctId = ctx.resolveAcct(args.account);
-        const concreteAcct = acctId === 'all' ? 'default' : acctId;
+        const concreteAcct = acctId === 'all' ? getPrimaryAccountId() : acctId;
         const existing = resolveAndGetProfile(args.identifier, concreteAcct);
         const chat = findChat(args.identifier, concreteAcct);
         const targetJid =
@@ -227,7 +232,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
     async ({ identifier, account }) => {
       try {
         const acctId = ctx.resolveAcct(account);
-        const concreteAcct = acctId === 'all' ? 'default' : acctId;
+        const concreteAcct = acctId === 'all' ? getPrimaryAccountId() : acctId;
         const { profile, recentMessages } = rebuildContactProfile(identifier, {
           markNeedsAiRefresh: true,
           accountId: concreteAcct,
@@ -275,7 +280,7 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
         if (!profile && !isDemoMode()) {
           profile = rebuildContactProfile(identifier, {
             markNeedsAiRefresh: true,
-            accountId: concreteAcct || 'default',
+            accountId: concreteAcct || getPrimaryAccountId(),
           }).profile;
         }
         const effectiveLimit = Math.min(Math.max(1, recent_limit || 20), 50);
@@ -285,13 +290,14 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
           profile?.account_id || concreteAcct
         );
         const reactionSummaries = getReactionSummaries(messages);
-        const targetAccountId = profile?.account_id || chat?.account_id || 'default';
+        const targetAccountId =
+          profile?.account_id || chat?.account_id || getPrimaryAccountId();
         const targetJid = profile?.jid || chat?.jid || null;
         const draftEdits = targetJid ? listDraftEdits(targetAccountId, targetJid, 5) : [];
 
         return jsonToolResult({
           target: {
-            account_id: profile?.account_id || chat?.account_id || 'default',
+            account_id: targetAccountId,
             jid: profile?.jid || chat?.jid || null,
             display_name: profile?.display_name || chat?.name || null,
             is_group: profile?.is_group ?? (chat?.jid ? chat.jid.endsWith('@g.us') : false),

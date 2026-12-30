@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { normalizePhoneNumber } from '../../db/index.js';
+import { getPrimaryAccountId, normalizePhoneNumber } from '../../db/index.js';
 import {
   completeTask,
   countOpenTasks,
@@ -134,7 +134,10 @@ export function registerTaskTools(server: McpServer, ctx: McpToolContext): void 
         const now = Date.now();
         let chatJid: string | undefined;
         if (chat && chat.trim()) {
-          chatJid = resolveTaskChat(chat, acctId === 'all' ? 'default' : acctId).jid;
+          chatJid = resolveTaskChat(
+            chat,
+            acctId === 'all' ? getPrimaryAccountId() : acctId
+          ).jid;
         }
         const tasks = listTasks({
           accountId: accountFilter,

@@ -101,13 +101,32 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         const shouldMarkRead = mark_as_read && !isDemoMode();
         const messages = getUnreadMessages(limit, shouldMarkRead, acctId);
         const reactionSummaries = getReactionSummaries(messages);
-        const uniqueJids = Array.from(new Set(messages.map((m) => m.chat_jid)));
+        const accountsByJid = new Map<string, Set<string>>();
+        for (const message of messages) {
+          const accountId = message.account_id || 'default';
+          let accounts = accountsByJid.get(message.chat_jid);
+          if (!accounts) {
+            accounts = new Set();
+            accountsByJid.set(message.chat_jid, accounts);
+          }
+          accounts.add(accountId);
+        }
+        const seenPairs = new Set<string>();
         const profilesMap: Record<string, unknown> = {};
-        for (const jid of uniqueJids) {
+        for (const message of messages) {
+          const accountId = message.account_id || 'default';
+          const pairKey = `${accountId}\u0000${message.chat_jid}`;
+          if (seenPairs.has(pairKey)) continue;
+          seenPairs.add(pairKey);
           const compact = toCompactSummary(
-            getProfileByJid(jid, acctId === 'all' ? undefined : acctId)
+            getProfileByJid(message.chat_jid, acctId === 'all' ? accountId : acctId)
           );
-          if (compact) profilesMap[jid] = compact;
+          if (!compact) continue;
+          const key =
+            (accountsByJid.get(message.chat_jid)?.size || 0) > 1
+              ? `${accountId}:${message.chat_jid}`
+              : message.chat_jid;
+          profilesMap[key] = compact;
         }
         const refreshNeeded = Object.values(profilesMap)
           .filter((p): p is { needs_ai_refresh: boolean; display_name: string | null; jid: string } =>
@@ -627,6 +646,11 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         }
         assertForceNowAllowed(ctx, force_now);
         const resolved = normalizePhoneNumber(recipient_number, targetAcct);
+        if (!resolved.jid.includes('@')) {
+          throw new Error(
+            `Could not resolve recipient "${recipient_number}" to a WhatsApp contact, group, phone number, or JID.`
+          );
+        }
         if (isOutboundConfirmationRequired()) {
           const draft = createOutboundDraft({
             accountId: targetAcct,
@@ -719,10 +743,10 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const blocked = /opted out/i.test(message);
-        if (!blocked && !isPermanentOutboxError(message)) {
+        if (targetAcct && !blocked && !isPermanentOutboxError(message)) {
           try {
             const outbox = enqueueOutbox({
-              accountId: targetAcct || 'unknown',
+              accountId: targetAcct,
               kind: 'text',
               recipient: recipient_number,
               body: text,
@@ -816,6 +840,11 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
         }
         assertForceNowAllowed(ctx, force_now);
         const resolved = normalizePhoneNumber(recipient_number, targetAcct);
+        if (!resolved.jid.includes('@')) {
+          throw new Error(
+            `Could not resolve recipient "${recipient_number}" to a WhatsApp contact, group, phone number, or JID.`
+          );
+        }
         if (isOutboundConfirmationRequired()) {
           const draft = createOutboundDraft({
             accountId: targetAcct,
@@ -927,10 +956,10 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const blocked = /opted out/i.test(message);
-        if (!blocked && !isPermanentOutboxError(message)) {
+        if (targetAcct && !blocked && !isPermanentOutboxError(message)) {
           try {
             const outbox = enqueueOutbox({
-              accountId: targetAcct || 'unknown',
+              accountId: targetAcct,
               kind: 'media',
               recipient: recipient_number,
               body: caption ?? '',

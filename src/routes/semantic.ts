@@ -1,5 +1,9 @@
 import express from 'express';
-import { normalizePhoneNumber, resolveAccountIdFromDb } from '../db/index.js';
+import {
+  getPrimaryAccountId,
+  normalizePhoneNumber,
+  resolveAccountIdFromDb,
+} from '../db/index.js';
 import {
   indexSemanticMemory,
   semanticMemoryStats,
@@ -14,13 +18,18 @@ function accountFrom(raw: unknown): string | undefined {
 
 function chatFrom(raw: unknown, accountId?: string): string | undefined {
   if (typeof raw !== 'string' || !raw.trim()) return undefined;
-  const resolved = normalizePhoneNumber(raw.trim(), accountId || 'default');
+  const resolved = normalizePhoneNumber(raw.trim(), accountId || getPrimaryAccountId());
   if (!resolved.jid.includes('@')) throw new Error(`Could not resolve chat "${raw}".`);
   return resolved.jid;
 }
 
 function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function errorStatus(err: unknown): number {
+  if (/^Unknown account\b|^Could not resolve\b/i.test(messageOf(err))) return 400;
+  return 500;
 }
 
 /** Semantic memory search (read) and index/status endpoints. */
@@ -31,7 +40,7 @@ export function registerSemanticRoutes(app: express.Express): void {
       res.setHeader('Cache-Control', 'no-store');
       res.json(semanticMemoryStats(accountId));
     } catch (err) {
-      res.status(500).json({ error: messageOf(err) });
+      res.status(errorStatus(err)).json({ error: messageOf(err) });
     }
   });
 
@@ -65,7 +74,7 @@ export function registerSemanticRoutes(app: express.Express): void {
       res.setHeader('Cache-Control', 'no-store');
       res.json(result);
     } catch (err) {
-      res.status(500).json({ error: messageOf(err) });
+      res.status(errorStatus(err)).json({ error: messageOf(err) });
     }
   });
 
@@ -83,7 +92,7 @@ export function registerSemanticRoutes(app: express.Express): void {
       });
       res.json({ status: 'indexed', ...indexed, stats: semanticMemoryStats(accountId) });
     } catch (err) {
-      res.status(500).json({ error: messageOf(err) });
+      res.status(errorStatus(err)).json({ error: messageOf(err) });
     }
   });
 }

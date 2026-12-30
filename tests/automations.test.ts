@@ -255,7 +255,7 @@ describe('automation rules engine', () => {
 
       const runs = listAutomationRuns({ ruleId: rule.id });
       assert.equal(runs.length, 1);
-      assert.equal(runs[0].event_key, 'message.received:auto-msg-1');
+      assert.equal(runs[0].event_key, 'default:message.received:auto-msg-1');
       assert.equal(runs[0].actions_applied.length, 5);
       for (const action of runs[0].actions_applied as Array<{ status: string }>) {
         assert.equal(action.status, 'applied');
@@ -555,7 +555,7 @@ describe('automation tools over MCP', () => {
       runs: Array<{ event_key: string; actions_applied: Array<{ status: string }> }>;
     };
     assert.equal(runsPayload.count, 1);
-    assert.equal(runsPayload.runs[0].event_key, 'message.received:mcp-auto-1');
+    assert.equal(runsPayload.runs[0].event_key, 'default:message.received:mcp-auto-1');
     assert.equal(runsPayload.runs[0].actions_applied[0].status, 'applied');
     assert.equal(
       getChatWorkflow('default', JID).task,

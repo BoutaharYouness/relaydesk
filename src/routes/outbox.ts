@@ -1,4 +1,5 @@
 import express from 'express';
+import { resolveAccountIdFromDb } from '../db/index.js';
 import {
   cancelOutboxItem,
   countOutbox,
@@ -39,8 +40,14 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+function accountFrom(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || !raw.trim() || raw.trim() === 'all') return undefined;
+  return resolveAccountIdFromDb(raw.trim());
+}
+
 function statusOf(err: unknown): number {
   const message = messageOf(err);
+  if (/^Unknown account\b/i.test(message)) return 400;
   if (/not found/i.test(message)) return 404;
   if (/already sent|being sent|already done|is (pending|due|done|cancelled|satisfied)|cannot be completed/i.test(message)) {
     return 409;
@@ -64,10 +71,7 @@ export function registerOutboxRoutes(app: express.Express): void {
         res.status(400).json({ error: `Invalid outbox status filter: ${rawStatus}` });
         return;
       }
-      const accountId =
-        typeof req.query.account_id === 'string' && req.query.account_id !== 'all'
-          ? req.query.account_id
-          : undefined;
+      const accountId = accountFrom(req.query.account_id);
       const limitRaw = Number(req.query.limit || 50);
       const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
       const items = listOutbox({
@@ -90,7 +94,7 @@ export function registerOutboxRoutes(app: express.Express): void {
         items: items.map(summarizeOutboxItem),
       });
     } catch (err) {
-      res.status(500).json({ error: messageOf(err) });
+      res.status(statusOf(err)).json({ error: messageOf(err) });
     }
   });
 
@@ -122,10 +126,7 @@ export function registerOutboxRoutes(app: express.Express): void {
         res.status(400).json({ error: `Invalid reminder status filter: ${rawStatus}` });
         return;
       }
-      const accountId =
-        typeof req.query.account_id === 'string' && req.query.account_id !== 'all'
-          ? req.query.account_id
-          : undefined;
+      const accountId = accountFrom(req.query.account_id);
       const limitRaw = Number(req.query.limit || 50);
       const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
       const reminders = listReminders({
@@ -141,7 +142,7 @@ export function registerOutboxRoutes(app: express.Express): void {
         reminders: reminders.map(summarizeReminder),
       });
     } catch (err) {
-      res.status(500).json({ error: messageOf(err) });
+      res.status(statusOf(err)).json({ error: messageOf(err) });
     }
   });
 

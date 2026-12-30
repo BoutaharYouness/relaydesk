@@ -3,6 +3,7 @@ import { markProfileRefreshedAfterReply } from './profiles/index.js';
 import { recordOutboundAudit } from './outbound-controls.js';
 import {
   approveOutboundDraft,
+  claimOutboundDraftForSend,
   getOutboundDraft,
   markOutboundDraftFailed,
   markOutboundDraftSent,
@@ -10,7 +11,11 @@ import {
   updateOutboundDraft,
   type OutboundDraft,
 } from './outbound-drafts.js';
-import { enqueueOutbox, type OutboxItem } from './outbound-outbox.js';
+import {
+  cancelPendingOutboxForDraft,
+  enqueueOutbox,
+  type OutboxItem,
+} from './outbound-outbox.js';
 import { getQuietHoursStatus, serializeQuietHoursStatus } from './quiet-hours.js';
 import { sendWhatsAppMedia, sendWhatsAppMessage } from './whatsapp/index.js';
 
@@ -67,6 +72,9 @@ export async function sendOutboundDraft(
       `Draft "${draft.id}" was already sent as message ${draft.sent_message_id}.`
     );
   }
+  if (draft.status === 'sending') {
+    throw new Error(`Draft "${draft.id}" is sending and cannot be sent again while another send is in progress.`);
+  }
   if (draft.status === 'cancelled' || draft.status === 'rejected' || draft.status === 'expired') {
     throw new Error(`Draft "${draft.id}" is ${draft.status} and cannot be sent. Create a new draft.`);
   }
@@ -94,13 +102,23 @@ export async function sendOutboundDraft(
     if (draft.kind === 'text' && !override.trim()) {
       throw new Error('A text draft needs non-empty text.');
     }
+    // Content is locked once approved; edits belong to pending/failed drafts.
     draft = updateOutboundDraft(draft.id, { body: override });
   }
 
   const now = Date.now();
   const quiet = getQuietHoursStatus(now);
   if (quiet.active && options.forceNow !== true) {
-    draft = approveOutboundDraft(draft.id, options.actor, now);
+    if (draft.status !== 'approved' || !draft.approved_by) {
+      try {
+        draft = approveOutboundDraft(draft.id, options.actor, now);
+      } catch (err) {
+        // A concurrent caller may have approved the draft first; reuse it.
+        const latest = getOutboundDraft(draft.id, now);
+        if (latest?.status === 'approved') draft = latest;
+        else throw err;
+      }
+    }
     const outbox = enqueueOutbox({
       accountId: draft.account_id,
       kind: draft.kind,
@@ -133,6 +151,27 @@ export async function sendOutboundDraft(
       quietHours: serializeQuietHoursStatus(quiet),
     };
   }
+
+  // Atomically claim the draft before any await so concurrent direct sends and
+  // the outbox worker can never transmit the same draft twice.
+  const claimed = claimOutboundDraftForSend(draft.id, now);
+  if (!claimed) {
+    const latest = getOutboundDraft(draft.id, now);
+    if (latest?.status === 'sending') {
+      throw new Error(
+        `Draft "${draft.id}" is sending and cannot be sent again while another send is in progress.`
+      );
+    }
+    if (latest?.status === 'sent') {
+      throw new Error(`Draft "${draft.id}" was already sent as message ${latest.sent_message_id}.`);
+    }
+    throw new Error(
+      `Draft "${draft.id}" is ${latest?.status || 'unavailable'} and cannot be sent. Create a new draft.`
+    );
+  }
+  draft = claimed;
+  // Any queued outbox delivery for this draft is now superseded by this send.
+  cancelPendingOutboxForDraft(draft.id, now);
 
   try {
     if (draft.kind === 'text') {

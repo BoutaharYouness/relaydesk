@@ -79,7 +79,7 @@ export function outboxBackoffMs(attempts: number): number {
  * socket/timeout/network errors) is treated as transient and queued for retry.
  */
 export function isPermanentOutboxError(message: string): boolean {
-  return /opted out|media_type must|invalid|unsupported|too large|ENOENT|no such file|not found|missing its source|needs non-empty/i.test(
+  return /opted out|media_type must|invalid|unsupported|too large|ENOENT|no such file|not found|missing its source|needs non-empty|could not resolve|unknown account/i.test(
     message
   );
 }
@@ -123,6 +123,17 @@ export function enqueueOutbox(input: EnqueueOutboxInput): OutboxItem {
     if (!input.source || !input.source.trim()) {
       throw new Error('A media outbox item needs a local file path or http(s) URL in source.');
     }
+  }
+
+  if (input.draftId) {
+    const active = getDatabase()
+      .prepare(
+        `SELECT id FROM outbound_outbox
+         WHERE draft_id = ? AND status IN ('pending', 'sending')
+         ORDER BY created_at DESC LIMIT 1`
+      )
+      .get(input.draftId) as { id: string } | undefined;
+    if (active) return getOutboxItem(active.id)!;
   }
 
   const recipientJid =
@@ -364,6 +375,21 @@ export function cancelOutboxItem(id: string, now: number = Date.now()): OutboxIt
     .prepare(`UPDATE outbound_outbox SET status = 'cancelled', updated_at = ? WHERE id = ?`)
     .run(now, id);
   return getOutboxItem(id)!;
+}
+
+/** Cancel any still-pending outbox items linked to a draft. */
+export function cancelPendingOutboxForDraft(
+  draftId: string,
+  now: number = Date.now()
+): number {
+  const result = getDatabase()
+    .prepare(
+      `UPDATE outbound_outbox
+       SET status = 'cancelled', updated_at = ?
+       WHERE draft_id = ? AND status = 'pending'`
+    )
+    .run(now, draftId);
+  return Number(result.changes);
 }
 
 export function retryOutboxItem(id: string, now: number = Date.now()): OutboxItem {

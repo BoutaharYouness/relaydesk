@@ -74,9 +74,9 @@ Draft content is never sent automatically by the server.
 ## Draft lifecycle
 
 ```text
-pending ──approve──▶ approved ──send──▶ sent
-   │                    │
-   ├──send(confirm)─────┘
+pending ──approve──▶ approved ──claim──▶ sending ──▶ sent
+   │                    │                 │
+   ├──send(confirm)─────┘                 └──send error──▶ failed (editable / retryable)
    ├──reject──▶ rejected
    ├──cancel──▶ cancelled
    ├──expire──▶ expired
@@ -85,22 +85,34 @@ pending ──approve──▶ approved ──send──▶ sent
 
 - Default lifetime is 24 hours (`OUTBOUND_DRAFT_TTL_MS`, minimum 60 seconds).
   Expired drafts return `status: "expired"` and cannot be sent.
-- `pending`, `approved` and `failed` drafts are editable. Edit attempts on
-  other states are refused.
+- Only `pending` and `failed` drafts are editable. Approval locks the body and
+  recipient; edit/re-approve attempts on `approved` drafts are refused. Cancel
+  an approved draft and create a new one if its content needs to change.
+- A send (direct or outbox retry) atomically claims the draft as `sending`.
+  Concurrent sends, rejects, cancels and expiry cannot touch a `sending` draft.
+  A transient outbox retry returns the draft to `approved`.
 - Sending an already-sent draft is refused; the sent message id is returned.
 
 ## Human approval in the CRM
 
 The `/profiles` rail has an **Outbound approvals** button with a pending
-badge. The view lists drafts (filters: Pending, Approved, Sent, Failed, All)
-and shows recipient, account, creating key, time, media details and errors.
+badge. The view lists drafts (filters: Pending, Approved, Sending, Sent, Failed,
+All) and shows recipient, account, creating key, time, media details and errors.
 
-For editable drafts a human can:
+For `pending`/`failed` drafts a human can:
 
 - edit the draft in place and click **Save edit**;
 - click **Approve & send** (saves any unsaved edit first, then approves and
   sends);
 - click **Reject**.
+
+For approved drafts (body locked) a human can click **Send now** or **Reject**.
+A draft that is currently `sending` shows its state without action buttons.
+
+The Follow-Up queue's **Approve & Send** creates a real outbound draft for the
+previewed reply and sends it through the same approval endpoint;
+**Auto-draft all** creates pending drafts for the queue so they can be reviewed
+in Outbound Approvals.
 
 Draft changes are pushed live over the existing SSE stream
 (`draft_updated`), so badges and the view refresh when a client creates a
@@ -110,6 +122,7 @@ draft. Browser sessions are required for approvals/mutations; the API is:
 | :--- | :--- | :--- |
 | `GET /api/outbound/drafts?status=pending&account_id=&limit=` | `read` | List drafts + `pending_count` |
 | `GET /api/outbound/drafts/:id` | `read` | One draft |
+| `POST /api/outbound/drafts` with `{account_id, recipient, text}` | `admin` / browser | Create a pending human-authored text draft |
 | `PATCH /api/outbound/drafts/:id` with `{text}` or `{caption}` / `{recipient}` | `admin` / browser | Save an edit |
 | `POST /api/outbound/drafts/:id/approve` with `{send: false}` or `{send: true}` | `admin` / browser | Approve, optionally send immediately |
 | `POST /api/outbound/drafts/:id/send` | `admin` / browser | Send an already-approved draft |

@@ -1,14 +1,16 @@
 import express from 'express';
-import { normalizePhoneNumber } from '../db/index.js';
+import { normalizePhoneNumber, resolveAccountIdFromDb } from '../db/index.js';
 import {
   approveOutboundDraft,
   cancelOutboundDraft,
   countOutboundDrafts,
+  createOutboundDraft,
   getOutboundDraft,
   listOutboundDrafts,
   rejectOutboundDraft,
   summarizeOutboundDraft,
   updateOutboundDraft,
+  type DraftKind,
   type OutboundDraftStatus,
 } from '../outbound-drafts.js';
 import { sendOutboundDraft } from '../outbound-draft-send.js';
@@ -17,6 +19,7 @@ import { logger } from '../logger.js';
 const DRAFT_STATUSES: Array<OutboundDraftStatus | 'all'> = [
   'pending',
   'approved',
+  'sending',
   'failed',
   'sent',
   'rejected',
@@ -37,8 +40,18 @@ function errorMessage(err: unknown): string {
 function errorStatus(err: unknown): number {
   const message = errorMessage(err);
   if (/not found/i.test(message)) return 404;
+  if (/^Unknown account\b/i.test(message) || /Choose a specific account/i.test(message)) {
+    return 400;
+  }
   if (
-    /was already sent|is (pending|approved|failed|sent|cancelled|rejected|expired) and|can no longer be|cannot be approved|is missing its|needs non-empty|must be one of/i.test(
+    /is missing its|needs non-empty|must be one of|recipient is required|account_id is required/i.test(
+      message
+    )
+  ) {
+    return 400;
+  }
+  if (
+    /already sent|is (pending|approved|sending|failed|sent|cancelled|rejected|expired) and|is being sent|can no longer be|cannot be approved|cannot be (rejected|cancelled)/i.test(
       message
     )
   ) {
@@ -55,6 +68,50 @@ function errorStatus(err: unknown): number {
  * middleware. Agents can create drafts via MCP but cannot approve them here.
  */
 export function registerOutboundDraftRoutes(app: express.Express): void {
+  app.post('/api/outbound/drafts', express.json({ limit: '64kb' }), (req, res) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawAccount =
+        typeof body.account_id === 'string' ? body.account_id.trim() : '';
+      const accountId = resolveAccountIdFromDb(rawAccount || undefined);
+      if (accountId === 'all') {
+        res.status(400).json({ error: 'Choose a specific account when creating a draft.' });
+        return;
+      }
+      const recipient = typeof body.recipient === 'string' ? body.recipient.trim() : '';
+      if (!recipient) {
+        res.status(400).json({ error: 'recipient is required.' });
+        return;
+      }
+      const resolved = normalizePhoneNumber(recipient, accountId);
+      if (!resolved.jid.includes('@')) {
+        res.status(400).json({ error: `Could not resolve recipient "${recipient}".` });
+        return;
+      }
+      const kind: DraftKind = body.kind === 'media' ? 'media' : 'text';
+      const text = typeof body.text === 'string' ? body.text : undefined;
+      const caption = typeof body.caption === 'string' ? body.caption : undefined;
+      const draft = createOutboundDraft({
+        accountId,
+        recipient,
+        recipientJid: resolved.jid,
+        kind,
+        body: kind === 'media' ? caption ?? '' : text ?? '',
+        mediaType: kind === 'media' && typeof body.media_type === 'string' ? body.media_type : null,
+        source: kind === 'media' && typeof body.source === 'string' ? body.source : null,
+        fileName: kind === 'media' && typeof body.file_name === 'string' ? body.file_name : null,
+        mimetype: kind === 'media' && typeof body.mimetype === 'string' ? body.mimetype : null,
+        ptt: kind === 'media' && body.ptt === true,
+        replyToMessageId:
+          typeof body.reply_to_message_id === 'string' ? body.reply_to_message_id : null,
+        createdBy: actorOf(res),
+      });
+      res.status(201).json({ status: 'draft_created', draft: summarizeOutboundDraft(draft) });
+    } catch (err) {
+      res.status(errorStatus(err)).json({ error: errorMessage(err) });
+    }
+  });
+
   app.get('/api/outbound/drafts', (req, res) => {
     try {
       const rawStatus =
@@ -65,8 +122,10 @@ export function registerOutboundDraftRoutes(app: express.Express): void {
         res.status(400).json({ error: `Invalid status filter: ${rawStatus}` });
         return;
       }
+      const rawAccount =
+        typeof req.query.account_id === 'string' ? req.query.account_id.trim() : '';
       const accountId =
-        typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+        rawAccount && rawAccount !== 'all' ? resolveAccountIdFromDb(rawAccount) : undefined;
       const limitRaw = Number(req.query.limit || 50);
       const limit = Number.isFinite(limitRaw) ? limitRaw : 50;
       const drafts = listOutboundDrafts({
@@ -82,7 +141,8 @@ export function registerOutboundDraftRoutes(app: express.Express): void {
         drafts: drafts.map(summarizeOutboundDraft),
       });
     } catch (err) {
-      res.status(500).json({ error: errorMessage(err) });
+      const status = /^Unknown account\b/i.test(errorMessage(err)) ? 400 : 500;
+      res.status(status).json({ error: errorMessage(err) });
     }
   });
 
@@ -201,7 +261,10 @@ export function registerOutboundDraftRoutes(app: express.Express): void {
       }
       if (draft.status !== 'approved') {
         res.status(409).json({
-          error: 'Approve the draft before sending it.',
+          error:
+            draft.status === 'sending'
+              ? 'This draft is being sent right now.'
+              : 'Approve the draft before sending it.',
           draft: summarizeOutboundDraft(draft),
         });
         return;

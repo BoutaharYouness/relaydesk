@@ -19,6 +19,7 @@ import { errorToolResult, jsonToolResult, type McpToolContext } from '../formatt
 const DRAFT_STATUSES = [
   'pending',
   'approved',
+  'sending',
   'failed',
   'sent',
   'rejected',

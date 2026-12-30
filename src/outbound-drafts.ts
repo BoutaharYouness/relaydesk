@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import { getDatabase } from './db/index.js';
+import { cancelPendingOutboxForDraft } from './outbound-outbox.js';
 import { profileEvents } from './profiles/service.js';
 
 export type DraftKind = 'text' | 'media';
 export type OutboundDraftStatus =
   | 'pending'
   | 'approved'
+  | 'sending'
   | 'sent'
   | 'rejected'
   | 'cancelled'
@@ -83,7 +85,8 @@ export interface UpdateOutboundDraftInput {
 }
 
 const DEFAULT_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
-const EDITABLE_STATUSES: OutboundDraftStatus[] = ['pending', 'approved', 'failed'];
+// Once a draft is approved its content is locked until sent, rejected or cancelled.
+const EDITABLE_STATUSES: OutboundDraftStatus[] = ['pending', 'failed'];
 
 /** Whether direct outbound sends must go through a draft confirmation first. */
 export function isOutboundConfirmationRequired(): boolean {
@@ -217,14 +220,22 @@ export function createOutboundDraft(input: CreateOutboundDraftInput): OutboundDr
 }
 
 function expireDrafts(now: number): void {
-  getDatabase()
+  const db = getDatabase();
+  const expired = db
     .prepare(
-      `UPDATE outbound_drafts
-       SET status = 'expired', updated_at = ?
+      `SELECT id FROM outbound_drafts
        WHERE status IN ('pending', 'approved')
          AND expires_at IS NOT NULL AND expires_at <= ?`
     )
-    .run(now, now);
+    .all(now) as Array<{ id: string }>;
+  if (expired.length === 0) return;
+  db.prepare(
+    `UPDATE outbound_drafts
+     SET status = 'expired', updated_at = ?
+     WHERE status IN ('pending', 'approved')
+       AND expires_at IS NOT NULL AND expires_at <= ?`
+  ).run(now, now);
+  for (const row of expired) cancelPendingOutboxForDraft(row.id, now);
 }
 
 export function getOutboundDraft(id: string, now: number = Date.now()): OutboundDraft | null {
@@ -306,11 +317,11 @@ export function updateOutboundDraft(
   const nextRecipientJid =
     patch.recipientJid !== undefined ? patch.recipientJid : current.recipient_jid;
 
-  getDatabase()
+  const result = getDatabase()
     .prepare(
       `UPDATE outbound_drafts
        SET body = ?, final_body = ?, edited = ?, recipient = ?, recipient_jid = ?, updated_at = ?
-       WHERE id = ?`
+       WHERE id = ? AND status IN ('pending', 'failed')`
     )
     .run(
       current.kind === 'media' ? nextBodyText || null : nextBodyText,
@@ -321,6 +332,12 @@ export function updateOutboundDraft(
       now,
       id
     );
+  if (Number(result.changes) === 0) {
+    const latest = getOutboundDraft(id, now);
+    throw new Error(
+      `Draft "${id}" is ${latest?.status || 'unavailable'} and can no longer be edited.`
+    );
+  }
 
   const draft = getOutboundDraft(id, now)!;
   notifyDraftUpdated(draft, 'updated');
@@ -337,15 +354,60 @@ export function approveOutboundDraft(
   if (!EDITABLE_STATUSES.includes(current.status)) {
     throw new Error(`Draft "${id}" is ${current.status} and cannot be approved.`);
   }
-  getDatabase()
+  const result = getDatabase()
     .prepare(
       `UPDATE outbound_drafts
        SET status = 'approved', approved_by = ?, approved_at = ?, updated_at = ?, error = NULL
-       WHERE id = ?`
+       WHERE id = ? AND status IN ('pending', 'failed')`
     )
     .run(approvedBy, now, now, id);
+  if (Number(result.changes) === 0) {
+    const latest = getOutboundDraft(id, now);
+    throw new Error(
+      `Draft "${id}" is ${latest?.status || 'unavailable'} and cannot be approved.`
+    );
+  }
   const draft = getOutboundDraft(id, now)!;
   notifyDraftUpdated(draft, 'approved');
+  return draft;
+}
+
+/**
+ * Atomically move a draft into the transient `sending` state before an actual
+ * WhatsApp send. Only one caller can win, preventing concurrent approve/send
+ * requests or an outbox worker from transmitting the same draft twice.
+ */
+export function claimOutboundDraftForSend(
+  id: string,
+  now: number = Date.now()
+): OutboundDraft | null {
+  expireDrafts(now);
+  const result = getDatabase()
+    .prepare(
+      `UPDATE outbound_drafts
+       SET status = 'sending', updated_at = ?, error = NULL
+       WHERE id = ? AND status IN ('pending', 'approved', 'failed')`
+    )
+    .run(now, id);
+  if (Number(result.changes) === 0) return null;
+  return getOutboundDraft(id, now);
+}
+
+/** Return a claimed draft to `approved` after a transient outbox retry. */
+export function releaseOutboundDraftToApproved(
+  id: string,
+  now: number = Date.now()
+): OutboundDraft | null {
+  const result = getDatabase()
+    .prepare(
+      `UPDATE outbound_drafts
+       SET status = 'approved', updated_at = ?
+       WHERE id = ? AND status = 'sending'`
+    )
+    .run(now, id);
+  if (Number(result.changes) === 0) return null;
+  const draft = getOutboundDraft(id, now);
+  if (draft) notifyDraftUpdated(draft, 'approved');
   return draft;
 }
 
@@ -360,13 +422,17 @@ export function rejectOutboundDraft(
   if (current.status === 'sent') {
     throw new Error(`Draft "${id}" was already sent.`);
   }
+  if (current.status === 'sending') {
+    throw new Error(`Draft "${id}" is being sent right now and cannot be rejected.`);
+  }
   getDatabase()
     .prepare(
       `UPDATE outbound_drafts
        SET status = 'rejected', approved_by = ?, updated_at = ?, error = ?
-       WHERE id = ?`
+       WHERE id = ? AND status NOT IN ('sent', 'sending')`
     )
     .run(rejectedBy, now, reason, id);
+  cancelPendingOutboxForDraft(id, now);
   const draft = getOutboundDraft(id, now)!;
   notifyDraftUpdated(draft, 'rejected');
   return draft;
@@ -378,12 +444,17 @@ export function cancelOutboundDraft(id: string, now: number = Date.now()): Outbo
   if (current.status === 'sent') {
     throw new Error(`Draft "${id}" was already sent and cannot be cancelled.`);
   }
+  if (current.status === 'sending') {
+    throw new Error(`Draft "${id}" is being sent right now and cannot be cancelled.`);
+  }
   if (current.status === 'cancelled') return current;
   getDatabase()
     .prepare(
-      `UPDATE outbound_drafts SET status = 'cancelled', updated_at = ? WHERE id = ?`
+      `UPDATE outbound_drafts SET status = 'cancelled', updated_at = ?
+       WHERE id = ? AND status NOT IN ('sent', 'sending')`
     )
     .run(now, id);
+  cancelPendingOutboxForDraft(id, now);
   const draft = getOutboundDraft(id, now)!;
   notifyDraftUpdated(draft, 'cancelled');
   return draft;
@@ -408,20 +479,28 @@ export function markOutboundDraftSent(id: string, input: MarkDraftSentInput): Ou
 
   const db = getDatabase();
   db.transaction(() => {
-    db.prepare(
-      `UPDATE outbound_drafts
-       SET status = 'sent', final_body = ?, edited = ?, error = NULL,
-           sent_at = ?, sent_message_id = ?, sent_account_id = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(
-      finalBody,
-      edited ? 1 : 0,
-      now,
-      input.messageId,
-      input.accountId,
-      now,
-      id
-    );
+    const result = db
+      .prepare(
+        `UPDATE outbound_drafts
+         SET status = 'sent', final_body = ?, edited = ?, error = NULL,
+             sent_at = ?, sent_message_id = ?, sent_account_id = ?, updated_at = ?
+         WHERE id = ? AND status NOT IN ('sent', 'cancelled', 'rejected', 'expired')`
+      )
+      .run(
+        finalBody,
+        edited ? 1 : 0,
+        now,
+        input.messageId,
+        input.accountId,
+        now,
+        id
+      );
+    if (Number(result.changes) === 0) {
+      const latest = getOutboundDraft(id, now);
+      throw new Error(
+        `Draft "${id}" is ${latest?.status || 'unavailable'} and cannot be marked sent.`
+      );
+    }
     if (edited) {
       db.prepare(
         `INSERT INTO draft_edits (account_id, chat_jid, draft_id, original_text, final_text, created_at)
@@ -449,15 +528,15 @@ export function markOutboundDraftFailed(
 ): OutboundDraft {
   const current = getOutboundDraft(id, now);
   if (!current) throw new Error(`Draft "${id}" was not found.`);
-  getDatabase()
+  const result = getDatabase()
     .prepare(
       `UPDATE outbound_drafts
        SET status = 'failed', error = ?, updated_at = ?
-       WHERE id = ? AND status != 'sent'`
+       WHERE id = ? AND status NOT IN ('sent', 'cancelled', 'rejected', 'expired')`
     )
     .run(error.slice(0, 1000), now, id);
   const draft = getOutboundDraft(id, now)!;
-  notifyDraftUpdated(draft, 'failed');
+  if (Number(result.changes) > 0) notifyDraftUpdated(draft, 'failed');
   return draft;
 }
 

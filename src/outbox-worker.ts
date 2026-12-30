@@ -2,10 +2,18 @@ import { logger } from './logger.js';
 import { emitAppEvent } from './events.js';
 import { maybeRecordHealthSnapshot } from './analytics.js';
 import { recordOutboundAudit } from './outbound-controls.js';
-import { markOutboundDraftFailed, markOutboundDraftSent } from './outbound-drafts.js';
 import {
+  claimOutboundDraftForSend,
+  getOutboundDraft,
+  markOutboundDraftFailed,
+  markOutboundDraftSent,
+  releaseOutboundDraftToApproved,
+} from './outbound-drafts.js';
+import {
+  cancelOutboxItem,
   claimOutboxItem,
   dueOutboxItems,
+  getOutboxItem,
   getOutboxPollIntervalMs,
   isOutboxWorkerEnabled,
   isPermanentOutboxError,
@@ -92,7 +100,46 @@ export async function processOutboxOnce(
       continue;
     }
 
-    if (!claimOutboxItem(item.id, now)) continue;
+    let claimedDraftId: string | null = null;
+    if (item.draft_id) {
+      const draft = getOutboundDraft(item.draft_id, now);
+      if (!draft || draft.status !== 'approved') {
+        try {
+          cancelOutboxItem(item.id, now);
+        } catch (err) {
+          logger.warn({ err, outbox_id: item.id }, '[outbox] Could not cancel stale draft item');
+        }
+        result.attempts.push({
+          outbox_id: item.id,
+          outcome: 'skipped',
+          reason: draft ? `draft_${draft.status}` : 'draft_not_found',
+        });
+        continue;
+      }
+      // Claim the draft itself, not just the outbox row: a concurrent direct
+      // send claims the same draft, so only one side can transmit it.
+      const claimedDraft = claimOutboundDraftForSend(item.draft_id, now);
+      if (!claimedDraft) {
+        const latest = getOutboundDraft(item.draft_id, now);
+        try {
+          if (getOutboxItem(item.id)?.status === 'pending') cancelOutboxItem(item.id, now);
+        } catch (err) {
+          logger.warn({ err, outbox_id: item.id }, '[outbox] Could not cancel superseded draft item');
+        }
+        result.attempts.push({
+          outbox_id: item.id,
+          outcome: 'skipped',
+          reason: latest ? `draft_${latest.status}` : 'draft_not_found',
+        });
+        continue;
+      }
+      claimedDraftId = item.draft_id;
+    }
+
+    if (!claimOutboxItem(item.id, now)) {
+      if (claimedDraftId) releaseOutboundDraftToApproved(claimedDraftId, now);
+      continue;
+    }
     result.processed += 1;
 
     try {
@@ -270,6 +317,13 @@ export async function processOutboxOnce(
         error: message,
         now,
       });
+      if (claimedDraftId) {
+        try {
+          releaseOutboundDraftToApproved(claimedDraftId, now);
+        } catch (err) {
+          logger.warn({ err, draft_id: claimedDraftId }, '[outbox] Could not release draft for retry');
+        }
+      }
       result.attempts.push({
         outbox_id: item.id,
         outcome: 'retried',

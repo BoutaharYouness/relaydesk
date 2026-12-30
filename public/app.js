@@ -2071,7 +2071,7 @@ function followupMobileHtml(items) {
       '<div class="mb-title">' + escapeHtml(formatFallbackName(p)) + ' · Follow-up</div>' +
       '<p class="mb-copy">' + escapeHtml(p.open_commitment ? 'You wrote: “' + p.open_commitment.detail + '”.' : 'Last message: “' + (p.last_message_preview || '') + '”.') + '</p>' +
       '<div class="mb-draft">“' + escapeHtml(draft) + '”</div>' +
-      '<div class="mb-btns"><button class="btn-go" type="button" data-action="approve-draft">Approve &amp; Send</button><button class="btn-snz" type="button" data-action="snooze-followup">Snooze</button></div>' +
+      '<div class="mb-btns"><button class="btn-go" type="button" data-action="approve-draft" data-jid="' + escapeHtml(p.jid) + '" data-account="' + escapeHtml(p.account_id || 'default') + '">Approve &amp; Send</button><button class="btn-snz" type="button" data-action="snooze-followup">Snooze</button></div>' +
     '</section>' +
     '<div class="sec-lbl"><span>Next in Queue</span><span class="mono">' + next.length + ' items</span></div>' +
     next.map((item) => '<div class="m-item"><div class="m-av">' + escapeHtml(getInitials(formatFallbackName(item.profile))) + '</div><div class="m-ic-main">' +
@@ -2112,7 +2112,7 @@ function renderFollowupsView() {
       '<div style="color:var(--muted);font-size:11.5px;line-height:1.5">' + escapeHtml(p.communication_style || 'No style profile yet.') + '</div></div>' +
       '<div class="draft-box"><div class="qp-label" style="color:var(--accent-ink)"><span>MCP Suggested Reply</span><span class="mono">Draft preview</span></div>' +
       '<div class="draft-text">' + escapeHtml(draft) + '</div>' +
-      '<div class="draft-actions"><button class="btn-send" type="button" data-action="approve-draft">Approve &amp; Send ↵</button>' +
+      '<div class="draft-actions"><button class="btn-send" type="button" data-action="approve-draft" data-jid="' + escapeHtml(p.jid) + '" data-account="' + escapeHtml(accountId) + '">Approve &amp; Send ↵</button>' +
       '<button class="btn-sec" type="button" data-action="regenerate-draft">Regenerate</button>' +
       '<button class="btn-sec" type="button" data-action="snooze-followup">Snooze</button></div></div>' +
     '</div></aside>';
@@ -2240,7 +2240,7 @@ function permissionRow(title, sub, on) {
 function agentsCallsHtml() {
   return '<div class="call-card"><div class="call-head"><span class="call-tool mono">create_outbound_draft</span><span class="call-client">Example flow</span><span class="call-lat mono">draft scope</span><span class="call-st wait">Requires confirm</span></div>' +
     '<div class="call-body mono"><span class="k">args:</span> { recipient: <span class="g">"Contact Name"</span>, text: <span class="g">"Following up on the updated deck."</span> }<br><span class="k">status:</span> <span class="g">"pending_approval"</span></div>' +
-    '<div class="call-actions"><span>Direct sends can be gated with OUTBOUND_CONFIRMATION=required</span><div class="call-btns"><button class="btn-deny" type="button" data-action="edit-call-draft">Edit</button><button class="btn-approve" type="button" data-action="approve-call-draft">Approve &amp; Send ↵</button></div></div></div>' +
+    '<div class="call-actions"><span>Direct sends can be gated with OUTBOUND_CONFIRMATION=required</span><div class="call-btns"><button class="btn-deny" type="button" data-action="open-outbox">Open Outbound Approvals</button></div></div></div>' +
     '<div class="call-card"><div class="call-head"><span class="call-tool mono">semantic_search</span><span class="call-client">Example flow</span><span class="call-lat mono">read scope</span><span class="call-st ok">Indexed</span></div>' +
     '<div class="call-body mono"><span class="k">args:</span> { query: <span class="g">"project deadline next week"</span>, limit: 10 }<br><span class="k">engine:</span> <span class="g">"hash-ngram-v1 (offline) or compatible remote embeddings"</span></div></div>' +
     '<div class="call-card"><div class="call-head"><span class="call-tool mono">get_writing_brief</span><span class="call-client">Example flow</span><span class="call-lat mono">read scope</span><span class="call-st ok">Style DNA</span></div>' +
@@ -2294,13 +2294,14 @@ function outboundStatusBadge(status) {
   const labels = {
     pending: 'Pending approval',
     approved: 'Approved',
+    sending: 'Sending…',
     sent: 'Sent',
     failed: 'Failed',
     rejected: 'Rejected',
     cancelled: 'Cancelled',
     expired: 'Expired',
   };
-  const tone = status === 'pending' || status === 'approved' ? ' refresh' : '';
+  const tone = status === 'pending' || status === 'approved' || status === 'sending' ? ' refresh' : '';
   return '<span class="badge' + tone + '">' + escapeHtml(labels[status] || status || 'Unknown') + '</span>';
 }
 
@@ -2310,6 +2311,7 @@ function renderOutboxView() {
   const filters = [
     ['pending', 'Pending'],
     ['approved', 'Approved'],
+    ['sending', 'Sending'],
     ['sent', 'Sent'],
     ['failed', 'Failed'],
     ['all', 'All'],
@@ -2331,7 +2333,9 @@ function renderOutboxView() {
   } else {
     body = outboundDrafts.map((draft) => {
       const id = escapeHtml(draft.draft_id);
-      const editable = ['pending', 'approved', 'failed'].includes(draft.status);
+      // Approved drafts are locked; only pending/failed drafts can be edited.
+      const editable = ['pending', 'failed'].includes(draft.status);
+      const sendable = draft.status === 'approved';
       const recipient = draft.recipient_jid
         ? String(draft.recipient_jid).replace(/@s\.whatsapp\.net$/, '')
         : (draft.recipient || 'Recipient');
@@ -2345,6 +2349,11 @@ function renderOutboxView() {
             '<button class="btn-send" type="button" data-action="approve-outbound-draft" data-draft-id="' + id + '">' +
               (draft.status === 'failed' ? 'Retry approval &amp; send' : 'Approve &amp; send') + '</button>' +
             '<button class="btn-sec" type="button" data-action="save-draft-edit" data-draft-id="' + id + '">Save edit</button>' +
+            '<button class="btn-sec" type="button" data-action="reject-outbound-draft" data-draft-id="' + id + '">Reject</button>' +
+          '</div>'
+        : sendable
+        ? '<div class="draft-actions" style="margin-top:10px">' +
+            '<button class="btn-send" type="button" data-action="send-outbound-draft" data-draft-id="' + id + '">Send now</button>' +
             '<button class="btn-sec" type="button" data-action="reject-outbound-draft" data-draft-id="' + id + '">Reject</button>' +
           '</div>'
         : '';
@@ -2543,11 +2552,118 @@ async function onViewClick(event) {
     return;
   }
   if (action === 'approve-draft') {
-    showToast('Draft approved — queued for send via MCP');
+    const parts = followupSelected ? followupSelected.split('|') : [];
+    const account = actionEl.dataset.account || parts[0] || 'default';
+    const jid = actionEl.dataset.jid || parts[1] || '';
+    const profile = allProfiles.find(
+      (item) => (item.account_id || 'default') === account && item.jid === jid
+    );
+    if (!profile) {
+      showToast('Select a contact first');
+      return;
+    }
+    const draftText = suggestFollowupReply(profile, followupDraftIndex);
+    actionEl.disabled = true;
+    try {
+      const createRes = await apiFetch('/api/outbound/drafts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ account_id: account, recipient: profile.jid, text: draftText }),
+      });
+      const created = await createRes.json().catch(() => ({}));
+      if (!createRes.ok) throw new Error(created.error || 'Could not create the draft');
+      const draftId = created.draft && created.draft.draft_id;
+      if (!draftId) throw new Error('Draft response did not include an id');
+      const sendRes = await apiFetch('/api/outbound/drafts/' + encodeURIComponent(draftId) + '/approve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ send: true }),
+      });
+      const sent = await sendRes.json().catch(() => ({}));
+      if (!sendRes.ok) throw new Error(sent.error || 'Send failed');
+      showToast(
+        sent.status === 'sent'
+          ? 'Approved and sent'
+          : sent.status === 'queued'
+          ? 'Approved — queued until quiet hours end'
+          : 'Draft approved'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not send the draft');
+    } finally {
+      actionEl.disabled = false;
+    }
+    await refreshOutboundCount();
+    renderFollowupsView();
     return;
   }
   if (action === 'auto-draft-all') {
-    showToast('Drafts ready for ' + getFollowupItems().length + ' follow-ups');
+    const items = getFollowupItems();
+    if (!items.length) {
+      showToast('Nothing to draft');
+      return;
+    }
+    actionEl.disabled = true;
+    let createdCount = 0;
+    let failedCount = 0;
+    try {
+      for (const item of items) {
+        const profile = item.profile;
+        const account = profile.account_id || 'default';
+        if (!profile.jid) {
+          failedCount += 1;
+          continue;
+        }
+        try {
+          const res = await apiFetch('/api/outbound/drafts', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              account_id: account,
+              recipient: profile.jid,
+              text: suggestFollowupReply(profile, 0),
+            }),
+          });
+          if (res.ok) createdCount += 1;
+          else failedCount += 1;
+        } catch {
+          failedCount += 1;
+        }
+      }
+    } finally {
+      actionEl.disabled = false;
+    }
+    showToast(
+      'Created ' + createdCount + ' pending draft' + (createdCount === 1 ? '' : 's') +
+        (failedCount ? ' (' + failedCount + ' failed)' : '') +
+        ' — review in Outbound Approvals'
+    );
+    await refreshOutboundCount();
+    if (createdCount > 0) await navigateTo('outbox');
+    return;
+  }
+  if (action === 'send-outbound-draft') {
+    const id = actionEl.dataset.draftId;
+    actionEl.disabled = true;
+    try {
+      const res = await apiFetch('/api/outbound/drafts/' + encodeURIComponent(id) + '/send', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Send failed');
+      showToast(
+        data.status === 'sent'
+          ? 'Sent'
+          : data.status === 'queued'
+          ? 'Queued until quiet hours end'
+          : 'Draft processed'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Send failed');
+    }
+    await loadOutboundDrafts(outboundDraftsStatus);
+    await refreshOutboundCount();
     return;
   }
   if (action === 'open-profile') {
@@ -2580,8 +2696,10 @@ async function onViewClick(event) {
   }
   if (action === 'rotate-token') { showToast('Rotate the API key on the server to invalidate old tokens'); return; }
   if (action === 'test-tool-call') { showToast('MCP endpoint is listening on ' + ((mcpStatus && mcpStatus.endpoint) || '/mcp')); return; }
-  if (action === 'approve-call-draft') { showToast('Call approved — draft queued for send'); return; }
-  if (action === 'edit-call-draft') { showToast('Open Follow-Ups to edit and approve this draft'); return; }
+  if (action === 'open-outbox') {
+    await navigateTo('outbox');
+    return;
+  }
 }
 
 

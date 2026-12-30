@@ -158,7 +158,10 @@ export function recordMessageDeliveryState(
     delivered: 3,
     read: 4,
   };
-  if (current && rank[state] <= rank[current.state] && state !== 'failed') return;
+  // Delivery states only move forward: unknown -> failed/sent -> delivered -> read.
+  // A late failure signal must not downgrade a message that was already sent,
+  // delivered or read.
+  if (current && rank[state] <= rank[current.state]) return;
 
   db.prepare(
     `INSERT INTO message_delivery (account_id, message_id, state, updated_at)

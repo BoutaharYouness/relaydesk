@@ -51,29 +51,41 @@ export function saveMessage(msg: ChatMessage): void {
     ON CONFLICT(account_id, jid) DO UPDATE SET
       name = COALESCE(excluded.name, chats.name),
       phone_number = COALESCE(excluded.phone_number, chats.phone_number),
-      last_message_text = excluded.last_message_text,
-      last_active_time = excluded.last_active_time,
-      unread_count = CASE
-        WHEN excluded.unread_count > 0 THEN chats.unread_count + 1
-        ELSE chats.unread_count
+      last_message_text = CASE
+        WHEN excluded.last_active_time >= COALESCE(chats.last_active_time, 0)
+          THEN excluded.last_message_text
+        ELSE chats.last_message_text
+      END,
+      last_active_time = MAX(COALESCE(chats.last_active_time, 0), excluded.last_active_time),
+      unread_count = chats.unread_count + CASE
+        WHEN excluded.unread_count > 0 THEN 1
+        ELSE 0
       END
   `);
+  const existingMessageStmt = db.prepare(
+    'SELECT 1 AS found FROM messages WHERE account_id = ? AND id = ?'
+  );
 
   const isIncomingUnread = safeMsg.from_me === 0 && safeMsg.is_read === 0 ? 1 : 0;
   const isGroup = safeMsg.chat_jid.includes('@g.us');
   const chatDisplayName = !isGroup && safeMsg.from_me === 0 ? safeMsg.sender_name : null;
 
   const transaction = db.transaction(() => {
+    // Re-delivered messages (reconnect resync, duplicate upsert) must be
+    // idempotent: only a genuinely new message updates chat previews/unread.
+    const existed = Boolean(existingMessageStmt.get(accountId, safeMsg.id));
     insertStmt.run(safeMsg);
-    updateChatStmt.run(
-      accountId,
-      safeMsg.chat_jid,
-      chatDisplayName,
-      safeMsg.phone_number,
-      safeMsg.text,
-      safeMsg.timestamp,
-      isIncomingUnread
-    );
+    if (!existed) {
+      updateChatStmt.run(
+        accountId,
+        safeMsg.chat_jid,
+        chatDisplayName,
+        safeMsg.phone_number,
+        safeMsg.text,
+        safeMsg.timestamp,
+        isIncomingUnread
+      );
+    }
   });
 
   transaction();
@@ -157,14 +169,19 @@ export function upsertChatRecord(
       name = COALESCE(excluded.name, chats.name),
       phone_number = COALESCE(excluded.phone_number, chats.phone_number),
       last_message_text = COALESCE(excluded.last_message_text, chats.last_message_text),
-      last_active_time = COALESCE(excluded.last_active_time, chats.last_active_time)
+      last_active_time = CASE
+        WHEN ? IS NULL THEN COALESCE(chats.last_active_time, excluded.last_active_time)
+        ELSE MAX(COALESCE(chats.last_active_time, 0), ?)
+      END
   `).run(
     accountId,
     jid,
     name || null,
     phoneNumber || null,
     lastMessageText || null,
-    lastActiveTime || Date.now()
+    lastActiveTime ?? Date.now(),
+    lastActiveTime ?? null,
+    lastActiveTime ?? 0
   );
 }
 
@@ -367,7 +384,10 @@ export function getChatHistory(
     rows = db
       .prepare(`
         SELECT * FROM messages
-        WHERE (chat_jid = ? OR phone_number = ? OR sender_jid = ?)${acctSql}
+        WHERE (
+          chat_jid = ?
+          OR (chat_jid NOT LIKE '%@g.us' AND (phone_number = ? OR sender_jid = ?))
+        )${acctSql}
         ORDER BY timestamp DESC
         LIMIT ?
       `)
@@ -376,7 +396,10 @@ export function getChatHistory(
     rows = db
       .prepare(`
         SELECT * FROM messages
-        WHERE (chat_jid = ? OR sender_jid = ?)${acctSql}
+        WHERE (
+          chat_jid = ?
+          OR (chat_jid NOT LIKE '%@g.us' AND sender_jid = ?)
+        )${acctSql}
         ORDER BY timestamp DESC
         LIMIT ?
       `)

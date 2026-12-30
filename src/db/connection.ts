@@ -331,7 +331,7 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
       text_hash TEXT NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
-      PRIMARY KEY (kind, ref_id, model)
+      PRIMARY KEY (kind, ref_id, account_id, model)
     );
 
     CREATE INDEX IF NOT EXISTS idx_semantic_embeddings_account
@@ -387,6 +387,44 @@ function initSchema(db: Database.Database, defaultAuthDir: string): void {
     CREATE INDEX IF NOT EXISTS idx_profiles_needs_refresh ON contact_profiles(needs_ai_refresh);
     CREATE INDEX IF NOT EXISTS idx_profiles_updated_at ON contact_profiles(updated_at);
   `);
+
+  const semanticCols = db
+    .prepare('PRAGMA table_info(semantic_embeddings)')
+    .all() as Array<{ name: string; pk: number }>;
+  const semanticHasAccountPk = semanticCols.some(
+    (c) => c.name === 'account_id' && c.pk > 0
+  );
+  if (!semanticHasAccountPk) {
+    const hasAccountCol = semanticCols.some((c) => c.name === 'account_id');
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE semantic_embeddings_v2 (
+          kind TEXT NOT NULL,
+          ref_id TEXT NOT NULL,
+          account_id TEXT NOT NULL DEFAULT 'default',
+          chat_jid TEXT,
+          model TEXT NOT NULL,
+          dim INTEGER NOT NULL,
+          vector BLOB NOT NULL,
+          text_hash TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL,
+          PRIMARY KEY (kind, ref_id, account_id, model)
+        );
+        INSERT OR REPLACE INTO semantic_embeddings_v2 (
+          kind, ref_id, account_id, chat_jid, model, dim, vector, text_hash, created_at, updated_at
+        )
+        SELECT
+          kind, ref_id, ${hasAccountCol ? 'account_id' : "'default'"}, chat_jid, model, dim, vector, text_hash, created_at, updated_at
+        FROM semantic_embeddings;
+        DROP TABLE semantic_embeddings;
+        ALTER TABLE semantic_embeddings_v2 RENAME TO semantic_embeddings;
+        CREATE INDEX IF NOT EXISTS idx_semantic_embeddings_account
+          ON semantic_embeddings(account_id, kind, model);
+      `);
+    })();
+    logger.info('[db] Migrated semantic_embeddings table to account-scoped PRIMARY KEY.');
+  }
 
   const profileCols = (
     db.prepare('PRAGMA table_info(contact_profiles)').all() as Array<{ name: string }>

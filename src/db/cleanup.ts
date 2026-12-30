@@ -60,7 +60,7 @@ export function cleanupAndRecoverRealPhoneNumbers(ownerPhones?: string[]): {
 
     const rows = db
       .prepare(
-        'SELECT raw_json FROM messages WHERE account_id = ? AND chat_jid = ? AND raw_json IS NOT NULL ORDER BY timestamp DESC LIMIT 20'
+        'SELECT raw_json FROM messages WHERE account_id = ? AND chat_jid = ? AND raw_json IS NOT NULL ORDER BY timestamp DESC LIMIT 200'
       )
       .all(accountId, jid) as Array<{ raw_json: string }>;
 
@@ -99,12 +99,15 @@ export function cleanupAndRecoverRealPhoneNumbers(ownerPhones?: string[]): {
   const updChatPn = db.prepare('UPDATE chats SET phone_number = ? WHERE account_id = ? AND jid = ?');
 
   for (const c of allChats) {
-    let correctPn: string | null = null;
+    let correctPn: string | null = c.phone_number;
     if (c.jid.endsWith('@s.whatsapp.net')) {
-      correctPn = c.jid.split('@')[0].split(':')[0].replace(/\D/g, '') || null;
+      correctPn = c.jid.split('@')[0].split(':')[0].replace(/\D/g, '') || c.phone_number;
     } else if (c.jid.endsWith('@lid')) {
-      correctPn = recoverRealPnFromMessages(c.account_id, c.jid);
-      if (correctPn) realPhonesRecovered++;
+      const recovered = recoverRealPnFromMessages(c.account_id, c.jid);
+      if (recovered) {
+        correctPn = recovered;
+        realPhonesRecovered++;
+      }
     }
     if (correctPn !== c.phone_number) {
       updChatPn.run(correctPn, c.account_id, c.jid);
@@ -126,18 +129,23 @@ export function cleanupAndRecoverRealPhoneNumbers(ownerPhones?: string[]): {
   );
 
   for (const p of allProfiles) {
-    let correctPn: string | null = null;
+    let correctPn: string | null = p.phone_number;
     if (p.jid.endsWith('@s.whatsapp.net')) {
-      correctPn = p.jid.split('@')[0].split(':')[0].replace(/\D/g, '') || null;
+      correctPn = p.jid.split('@')[0].split(':')[0].replace(/\D/g, '') || p.phone_number;
     } else if (p.jid.endsWith('@lid')) {
-      correctPn = recoverRealPnFromMessages(p.account_id, p.jid);
-      if (!correctPn) {
+      const recovered = recoverRealPnFromMessages(p.account_id, p.jid);
+      if (recovered) {
+        correctPn = recovered;
+      } else {
         try {
           const merged = JSON.parse(p.merged_jids || '[]') as string[];
           for (const mj of merged) {
             if (mj.endsWith('@s.whatsapp.net')) {
-              correctPn = mj.split('@')[0].split(':')[0].replace(/\D/g, '') || null;
-              break;
+              const candidate = mj.split('@')[0].split(':')[0].replace(/\D/g, '');
+              if (candidate) {
+                correctPn = candidate;
+                break;
+              }
             }
           }
         } catch {

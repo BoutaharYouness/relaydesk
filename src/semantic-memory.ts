@@ -63,6 +63,7 @@ interface MemoryRow {
 interface EmbeddingMetaRow {
   kind: SemanticKind;
   ref_id: string;
+  account_id: string;
   text_hash: string;
 }
 
@@ -196,10 +197,12 @@ export async function indexSemanticMemory(
 
   const existing = new Map<string, string>();
   const existingRows = db
-    .prepare('SELECT kind, ref_id, text_hash FROM semantic_embeddings WHERE model = ?')
+    .prepare(
+      'SELECT kind, ref_id, account_id, text_hash FROM semantic_embeddings WHERE model = ?'
+    )
     .all(model) as EmbeddingMetaRow[];
   for (const row of existingRows) {
-    existing.set(`${row.kind}:${row.ref_id}`, row.text_hash);
+    existing.set(`${row.kind}:${row.account_id || 'default'}:${row.ref_id}`, row.text_hash);
   }
 
   interface IndexTask {
@@ -217,14 +220,15 @@ export async function indexSemanticMemory(
     const text = prepareText(String(row.text ?? ''));
     if (!text) continue;
     const hash = hashText(text);
-    if (!options.force && existing.get(`message:${row.id}`) === hash) {
+    const accountId = row.account_id || 'default';
+    if (!options.force && existing.get(`message:${accountId}:${row.id}`) === hash) {
       skipped += 1;
       continue;
     }
     tasks.push({
       kind: 'message',
       refId: row.id,
-      accountId: row.account_id || 'default',
+      accountId,
       chatJid: row.chat_jid || null,
       text,
       hash,
@@ -234,15 +238,16 @@ export async function indexSemanticMemory(
     const text = prepareText(String(row.note ?? ''));
     if (!text) continue;
     const refId = String(row.id);
+    const accountId = row.account_id || 'default';
     const hash = hashText(text);
-    if (!options.force && existing.get(`memory:${refId}`) === hash) {
+    if (!options.force && existing.get(`memory:${accountId}:${refId}`) === hash) {
       skipped += 1;
       continue;
     }
     tasks.push({
       kind: 'memory',
       refId,
-      accountId: row.account_id || 'default',
+      accountId,
       chatJid: row.chat_jid ?? null,
       text,
       hash,
@@ -256,8 +261,7 @@ export async function indexSemanticMemory(
     `INSERT INTO semantic_embeddings
       (kind, ref_id, account_id, chat_jid, model, dim, vector, text_hash, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(kind, ref_id, model) DO UPDATE SET
-       account_id = excluded.account_id,
+     ON CONFLICT(kind, ref_id, account_id, model) DO UPDATE SET
        chat_jid = excluded.chat_jid,
        dim = excluded.dim,
        vector = excluded.vector,

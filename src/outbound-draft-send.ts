@@ -102,8 +102,11 @@ export async function sendOutboundDraft(
     if (draft.kind === 'text' && !override.trim()) {
       throw new Error('A text draft needs non-empty text.');
     }
-    // Content is locked once approved; edits belong to pending/failed drafts.
-    draft = updateOutboundDraft(draft.id, { body: override });
+    // An explicit edit supplied together with the send is allowed even for an
+    // already-approved draft (the edit is recorded as a style signal below).
+    draft = updateOutboundDraft(draft.id, { body: override }, Date.now(), {
+      allowApproved: true,
+    });
   }
 
   const now = Date.now();
@@ -173,6 +176,42 @@ export async function sendOutboundDraft(
   // Any queued outbox delivery for this draft is now superseded by this send.
   cancelPendingOutboxForDraft(draft.id, now);
 
+  const safeAudit = (input: Parameters<typeof recordOutboundAudit>[0]): void => {
+    try {
+      recordOutboundAudit(input);
+    } catch (err) {
+      logger.warn({ err, draft_id: draft.id }, '[outbound] Failed to record draft audit entry');
+    }
+  };
+  const recordSent = (result: {
+    accountId: string;
+    messageId: string;
+    recipient: string;
+  }): OutboundDraft => {
+    try {
+      return markOutboundDraftSent(draft.id, {
+        accountId: result.accountId,
+        messageId: result.messageId,
+        finalBody: draft.final_body,
+      });
+    } catch (err) {
+      // The message was already transmitted; never turn a local bookkeeping
+      // failure into a retryable send error that could duplicate it.
+      logger.error(
+        { err, draft_id: draft.id, message_id: result.messageId },
+        '[outbound] Draft sent but could not be marked sent'
+      );
+      return {
+        ...draft,
+        status: 'sent',
+        sent_message_id: result.messageId,
+        sent_account_id: result.accountId,
+        sent_at: Date.now(),
+        error: null,
+      };
+    }
+  };
+  let transmitted = false;
   try {
     if (draft.kind === 'text') {
       const result = await sendText(
@@ -181,12 +220,9 @@ export async function sendOutboundDraft(
         draft.account_id,
         draft.reply_to_message_id || undefined
       );
-      const updated = markOutboundDraftSent(draft.id, {
-        accountId: result.accountId,
-        messageId: result.messageId,
-        finalBody: draft.final_body,
-      });
-      recordOutboundAudit({
+      transmitted = true;
+      const updated = recordSent(result);
+      safeAudit({
         accountId: result.accountId,
         tool,
         status: 'sent',
@@ -236,12 +272,9 @@ export async function sendOutboundDraft(
       replyToMessageId: draft.reply_to_message_id ?? undefined,
       accountIdentifier: draft.account_id,
     });
-    const updated = markOutboundDraftSent(draft.id, {
-      accountId: result.accountId,
-      messageId: result.messageId,
-      finalBody: draft.final_body,
-    });
-    recordOutboundAudit({
+    transmitted = true;
+    const updated = recordSent(result);
+    safeAudit({
       accountId: result.accountId,
       tool,
       status: 'sent',
@@ -281,12 +314,14 @@ export async function sendOutboundDraft(
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    try {
-      markOutboundDraftFailed(draft.id, message);
-    } catch {
-      // Best-effort: keep the original send error.
+    if (!transmitted) {
+      try {
+        markOutboundDraftFailed(draft.id, message);
+      } catch {
+        // Best-effort: keep the original send error.
+      }
     }
-    recordOutboundAudit({
+    safeAudit({
       accountId: draft.account_id,
       tool,
       status: /opted out/i.test(message) ? 'blocked' : 'failed',

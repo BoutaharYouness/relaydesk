@@ -213,7 +213,12 @@ export function registerOutboundDraftRoutes(app: express.Express): void {
     async (req, res) => {
       const actor = actorOf(res);
       try {
-        const sendNow = Boolean((req.body || {}).send);
+        const rawSend = (req.body || {}).send;
+        if (rawSend !== undefined && typeof rawSend !== 'boolean') {
+          res.status(400).json({ error: 'send must be a boolean.' });
+          return;
+        }
+        const sendNow = rawSend === true;
         const draft = approveOutboundDraft(req.params.id, actor);
         if (!sendNow) {
           res.json({ status: 'approved', draft: summarizeOutboundDraft(draft) });

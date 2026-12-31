@@ -127,20 +127,23 @@ export function waitForMessages(options: WaitForMessagesOptions): Promise<WaitFo
       });
     };
 
-    const add = (message: ChatMessage): void => {
+    const add = (message: ChatMessage): boolean => {
+      if (finished) return false;
       const key = `${message.account_id || 'default'}\u0000${message.id}`;
-      if (seen.has(key)) return;
+      if (seen.has(key)) return false;
       seen.add(key);
       collected.push(message);
       if (collected.length >= limit) finish(false);
+      return true;
     };
 
     const onMessage = (payload: LiveMessagePayload): void => {
       if (finished || !matches(payload)) return;
+      let added = false;
       try {
-        add(messageFromPayload(payload));
+        added = add(messageFromPayload(payload));
       } catch {
-        add({
+        added = add({
           id: payload.id,
           account_id: payload.account_id,
           chat_jid: payload.chat_jid,
@@ -154,7 +157,9 @@ export function waitForMessages(options: WaitForMessagesOptions): Promise<WaitFo
           raw_json: null,
         });
       }
-      finish(false);
+      // Only resolve when this event actually contributed a new message; a
+      // duplicate emitted after the backlog read must not end the wait early.
+      if (added) finish(false);
     };
 
     profileEvents.on('message', onMessage);

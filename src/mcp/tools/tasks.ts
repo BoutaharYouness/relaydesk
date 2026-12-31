@@ -8,6 +8,7 @@ import {
   countTasksByStatus,
   createTask,
   deleteTask,
+  getTask,
   listTasks,
   summarizeTask,
   updateTask,
@@ -24,6 +25,26 @@ const TASK_STATUS_FILTERS = [
   'completed',
   'all',
 ] as const;
+
+function assertTaskAccount(
+  ctx: McpToolContext,
+  taskId: string,
+  account: string | undefined,
+  tool: string
+): void {
+  if (account === undefined) return;
+  const acctId = ctx.resolveAcct(account);
+  if (acctId === 'all') {
+    throw new Error(`${tool} needs a specific account, not "all".`);
+  }
+  const task = getTask(taskId);
+  if (!task) throw new Error(`Task "${taskId}" was not found.`);
+  if (task.account_id !== acctId) {
+    throw new Error(
+      `Task "${taskId}" belongs to WhatsApp account "${task.account_id}", not "${acctId}".`
+    );
+  }
+}
 
 function resolveTaskChat(chat: string, accountId: string): { jid: string } {
   const resolved = normalizePhoneNumber(chat.trim(), accountId);
@@ -182,9 +203,11 @@ export function registerTaskTools(server: McpServer, ctx: McpToolContext): void 
         .describe('Alternative to due_at: set due this many minutes from now'),
       assigned_to: z.union([z.string(), z.null()]).optional(),
       status: z.enum(['open', 'done', 'cancelled']).optional(),
+      account: ctx.accountParam,
     },
-    async ({ task_id, title, notes, due_at, in_minutes, assigned_to, status }) => {
+    async ({ task_id, title, notes, due_at, in_minutes, assigned_to, status, account }) => {
       try {
+        assertTaskAccount(ctx, task_id, account, 'update_task');
         const now = Date.now();
         const due = parseTaskDue(due_at, in_minutes, now);
         const task = updateTask(task_id, {
@@ -207,9 +230,11 @@ export function registerTaskTools(server: McpServer, ctx: McpToolContext): void 
     'Marks a thread task as done.',
     {
       task_id: z.string().describe('Task id to complete'),
+      account: ctx.accountParam,
     },
-    async ({ task_id }) => {
+    async ({ task_id, account }) => {
       try {
+        assertTaskAccount(ctx, task_id, account, 'complete_task');
         const task = completeTask(task_id);
         return jsonToolResult({ status: 'done', task: summarizeTask(task) });
       } catch (err) {
@@ -223,9 +248,11 @@ export function registerTaskTools(server: McpServer, ctx: McpToolContext): void 
     'Deletes a thread task.',
     {
       task_id: z.string().describe('Task id to delete'),
+      account: ctx.accountParam,
     },
-    async ({ task_id }) => {
+    async ({ task_id, account }) => {
       try {
+        assertTaskAccount(ctx, task_id, account, 'delete_task');
         const deleted = deleteTask(task_id);
         if (!deleted) throw new Error(`Task "${task_id}" was not found.`);
         return jsonToolResult({ status: 'deleted', task_id });

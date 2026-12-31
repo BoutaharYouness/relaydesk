@@ -37,10 +37,14 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
         const acctId = ctx.resolveAcct(account);
         const concreteAcct = acctId === 'all' ? undefined : acctId;
         let profile = resolveAndGetProfile(identifier, concreteAcct);
-        if (!profile && !isDemoMode()) {
+        // Auto-building a baseline profile is a write; keep read-only keys and
+        // demo mode strictly side-effect free.
+        if (!profile && !isDemoMode() && ctx.authScopes.includes('draft')) {
+          const buildAccountId =
+            concreteAcct || findChat(identifier)?.account_id || getPrimaryAccountId();
           profile = rebuildContactProfile(identifier, {
             markNeedsAiRefresh: true,
-            accountId: concreteAcct || getPrimaryAccountId(),
+            accountId: buildAccountId,
           }).profile;
         }
         if (!profile) {
@@ -132,7 +136,10 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
     async (args) => {
       try {
         const acctId = ctx.resolveAcct(args.account);
-        const concreteAcct = acctId === 'all' ? getPrimaryAccountId() : acctId;
+        if (acctId === 'all') {
+          throw new Error('update_contact_profile needs a specific account, not "all".');
+        }
+        const concreteAcct = acctId;
         const existing = resolveAndGetProfile(args.identifier, concreteAcct);
         const chat = findChat(args.identifier, concreteAcct);
         const targetJid =
@@ -232,7 +239,10 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
     async ({ identifier, account }) => {
       try {
         const acctId = ctx.resolveAcct(account);
-        const concreteAcct = acctId === 'all' ? getPrimaryAccountId() : acctId;
+        if (acctId === 'all') {
+          throw new Error('rebuild_contact_profile needs a specific account, not "all".');
+        }
+        const concreteAcct = acctId;
         const { profile, recentMessages } = rebuildContactProfile(identifier, {
           markNeedsAiRefresh: true,
           accountId: concreteAcct,
@@ -277,10 +287,14 @@ export function registerProfileTools(server: McpServer, ctx: McpToolContext): vo
         const acctId = ctx.resolveAcct(account);
         const concreteAcct = acctId === 'all' ? undefined : acctId;
         let profile = resolveAndGetProfile(identifier, concreteAcct);
-        if (!profile && !isDemoMode()) {
+        // Auto-building a baseline profile is a write; keep read-only keys and
+        // demo mode strictly side-effect free.
+        if (!profile && !isDemoMode() && ctx.authScopes.includes('draft')) {
+          const buildAccountId =
+            concreteAcct || findChat(identifier)?.account_id || getPrimaryAccountId();
           profile = rebuildContactProfile(identifier, {
             markNeedsAiRefresh: true,
-            accountId: concreteAcct || getPrimaryAccountId(),
+            accountId: buildAccountId,
           }).profile;
         }
         const effectiveLimit = Math.min(Math.max(1, recent_limit || 20), 50);

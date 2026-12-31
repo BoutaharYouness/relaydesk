@@ -233,11 +233,11 @@ app.post('/hook', express.raw({ type: 'application/json' }), (req, res) => {
   endpoint's current allowlist before any HTTP request is made. A queued
   delivery that no longer matches after an allowlist edit is marked `failed`
   with an `Account filter excluded delivery ...` error and is never sent.
-- When `bearer_token` is configured, redirects are **not** followed; a `3xx`
-  response fails the attempt (and is retried/failed like any other non-2xx),
-  so the token is never forwarded to a redirect target. Configure the final
-  receiver URL. Endpoints without a bearer token keep the default redirect
-  behaviour.
+- Redirects are **never** followed on signed deliveries; a `3xx` response fails
+  the attempt (and is retried/failed like any other non-2xx). This prevents
+  `X-Webhook-Signature` headers, bearer tokens and payloads from being forwarded
+  to another origin. Configure the final receiver URL. Non-2xx response bodies
+  are drained with a small cap (64 KiB) and never buffered unboundedly.
 - Rows left `delivering` by a crash for more than 2 minutes are reset to
   `pending` on dispatcher startup. Delivery is therefore **at-least-once**;
   receivers should deduplicate on `X-Webhook-Id` / event `id`.
@@ -246,10 +246,14 @@ app.post('/hook', express.raw({ type: 'application/json' }), (req, res) => {
 
 ### Security notes
 
-- Endpoint URLs are operator-configured (admin scope). The server does **not**
-  block private/internal addresses, so treat webhook creation as equivalent to
-  letting an admin make the server POST to arbitrary URLs. Do not grant the
-  admin scope to untrusted clients.
+- Endpoint URLs are operator-configured (admin scope), and every delivery is
+  SSRF-checked: DNS is resolved and all resolved addresses are validated before
+  connecting, cloud metadata addresses are always blocked, and
+  `WEBHOOK_ALLOW_PRIVATE_IPS` (default `true`) controls loopback/private targets.
+  Set it to `false` on internet-facing/multi-tenant servers. Even with DNS
+  validation, treat webhook creation as equivalent to letting an admin make the
+  server POST to operator-chosen URLs; do not grant admin scope to untrusted
+  clients.
 - Secrets are stored in the SQLite database (`webhook_endpoints.secret`) and
   returned only at creation; protect `STORAGE_DIR` and backups accordingly.
 - Bearer tokens are stored alongside the secret in
@@ -272,6 +276,7 @@ app.post('/hook', express.raw({ type: 'application/json' }), (req, res) => {
 | `WEBHOOK_RETRY_BASE_MS` | `30000` | Base retry backoff (1 s – 1 h) |
 | `WEBHOOK_MAX_ATTEMPTS` | `5` | Attempts before failure (1 – 20) |
 | `WEBHOOK_TIMEOUT_MS` | `10000` | Per-attempt HTTP timeout (1 s – 60 s) |
+| `WEBHOOK_ALLOW_PRIVATE_IPS` | `true` | Allow loopback/private IP targets after DNS validation; cloud metadata is always blocked |
 
 ## Limitations
 
@@ -290,7 +295,7 @@ node --import tsx --test tests/events-webhooks.test.ts tests/push-subscriptions.
 
 Coverage: event filter matching; message/draft/outbox/reminder event
 emissions; endpoint validation/CRUD; signed delivery headers and body; HMAC
-verification; bearer-token delivery, non-disclosure and redirect refusal;
+verification; bearer-token delivery, non-disclosure and redirect refusal for all signed deliveries;
 `account_ids` allowlist enforcement (including silke and unknown accounts);
 schema migration of existing endpoints; event filtering; retry/backoff;
 permanent failure + manual retry; disabled endpoints/deletion; stuck delivery

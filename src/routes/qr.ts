@@ -145,28 +145,37 @@ function page(options: {
 
 export function registerQrRoute(app: express.Express): void {
   app.get('/qr', (req, res) => {
-    const accountParam = req.query.account ? String(req.query.account) : undefined;
-    const waStatus = getWhatsAppStatus(accountParam);
-    const qr = getCurrentQr(accountParam);
-    const accountLabel = waStatus.label || waStatus.accountId || 'Primary';
-    const phone = waStatus.phoneNumber || '';
-    const stats = readIndexStats();
+    try {
+      const accountParam = req.query.account ? String(req.query.account) : undefined;
+      const waStatus = getWhatsAppStatus(accountParam);
+      const qr = getCurrentQr(accountParam);
+      const accountLabel = waStatus.label || waStatus.accountId || 'Primary';
+      const phone = waStatus.phoneNumber || '';
+      const stats = readIndexStats();
 
-    if (waStatus.connected) {
-      res.send(page({ state: 'connected', accountLabel, phone, stats }));
-      return;
+      if (waStatus.connected) {
+        res.send(page({ state: 'connected', accountLabel, phone, stats }));
+        return;
+      }
+      if (!qr) {
+        res.send(page({ state: 'initializing', accountLabel, phone, stats, refreshSeconds: 3 }));
+        return;
+      }
+      res.send(page({
+        state: 'qr',
+        accountLabel,
+        phone,
+        stats,
+        qrSvg: renderQrSvg(qr, { pixelSize: 300 }),
+        refreshSeconds: 20,
+      }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const unknown = /^Unknown account\b/i.test(message);
+      res
+        .status(unknown ? 400 : 500)
+        .type('text/plain')
+        .send(unknown ? 'Unknown account.' : 'Could not render pairing page.');
     }
-    if (!qr) {
-      res.send(page({ state: 'initializing', accountLabel, phone, stats, refreshSeconds: 3 }));
-      return;
-    }
-    res.send(page({
-      state: 'qr',
-      accountLabel,
-      phone,
-      qrSvg: renderQrSvg(qr, { pixelSize: 300 }),
-      stats,
-      refreshSeconds: 20,
-    }));
   });
 }

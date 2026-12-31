@@ -61,7 +61,10 @@ export function registerSemanticTools(server: McpServer, ctx: McpToolContext): v
           chatJid,
           accountId,
           minScore: min_score ?? 0.08,
-          ensureIndex: auto_index !== false && !isDemoMode(),
+          // Indexing writes embeddings; read-only keys and demo mode must not
+          // trigger writes from a search call.
+          ensureIndex:
+            auto_index !== false && !isDemoMode() && ctx.authScopes.includes('draft'),
         });
         return jsonToolResult({
           ...result,

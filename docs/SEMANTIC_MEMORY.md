@@ -89,11 +89,15 @@ text), timestamps. Primary key `(kind, ref_id, model)`.
   background embedding worker; indexing happens when you call the tool or
   through search auto-indexing.
 
-**Auto-indexing:** `semantic_search` indexes up to 200 recent unindexed items
-for its account/chat filter before searching (default; pass
-`auto_index: false` to skip). The result's `auto_index` field reports what was
-indexed and what remains. For a large backlog, call `index_semantic_memory`
-explicitly.
+**Auto-indexing:** `semantic_search` only auto-indexes when the caller has the
+`draft` scope (or a browser session) and the server is not in `DEMO_MODE`;
+read-only keys get search results without writes. When indexing, it first
+selects up to 200 recent items missing embeddings for the active model in its
+account/chat filter, then spends any spare capacity on recently indexed rows
+whose text changed (`auto_index: false` skips it). Never-indexed backlog is
+therefore not starved by repeatedly edited recent rows. The result's
+`auto_index` field reports what was indexed and what remains. For a large
+backlog, call `index_semantic_memory` explicitly.
 
 `semanticMemoryStats(accountId?)` (`GET /api/semantic/status`) reports provider,
 model, dimensions, indexed/eligible messages and memories, and remaining work.

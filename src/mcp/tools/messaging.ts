@@ -98,7 +98,10 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
     async ({ limit, mark_as_read, account }) => {
       try {
         const acctId = ctx.resolveAcct(account);
-        const shouldMarkRead = mark_as_read && !isDemoMode();
+        // Marking messages read mutates the database; read-only API keys (and
+        // demo mode) must not perform writes from a read tool.
+        const shouldMarkRead =
+          mark_as_read && !isDemoMode() && ctx.authScopes.includes('draft');
         const messages = getUnreadMessages(limit, shouldMarkRead, acctId);
         const reactionSummaries = getReactionSummaries(messages);
         const accountsByJid = new Map<string, Set<string>>();
@@ -639,6 +642,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
     },
     async ({ recipient_number, text, reply_to_message_id, force_now, account }) => {
       let targetAcct: string | undefined;
+      let preflightPassed = false;
       try {
         targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
@@ -711,6 +715,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
               'Quiet hours are active. The message was queued in the outbox and will be sent automatically when quiet hours end (unless cancelled).',
           });
         }
+        preflightPassed = true;
         const result = await sendWhatsAppMessage(
           recipient_number,
           text,
@@ -743,7 +748,13 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const blocked = /opted out/i.test(message);
-        if (targetAcct && !blocked && !isPermanentOutboxError(message)) {
+        if (
+          preflightPassed &&
+          targetAcct &&
+          targetAcct !== 'all' &&
+          !blocked &&
+          !isPermanentOutboxError(message)
+        ) {
           try {
             const outbox = enqueueOutbox({
               accountId: targetAcct,
@@ -833,6 +844,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       account,
     }) => {
       let targetAcct: string | undefined;
+      let preflightPassed = false;
       try {
         targetAcct = ctx.resolveAcct(account);
         if (targetAcct === 'all') {
@@ -915,6 +927,7 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
               'Quiet hours are active. The media message was queued in the outbox and will be sent automatically when quiet hours end (unless cancelled).',
           });
         }
+        preflightPassed = true;
         const result = await sendWhatsAppMedia({
           recipientIdentifier: recipient_number,
           mediaType: media_type,
@@ -956,7 +969,13 @@ export function registerMessagingTools(server: McpServer, ctx: McpToolContext): 
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const blocked = /opted out/i.test(message);
-        if (targetAcct && !blocked && !isPermanentOutboxError(message)) {
+        if (
+          preflightPassed &&
+          targetAcct &&
+          targetAcct !== 'all' &&
+          !blocked &&
+          !isPermanentOutboxError(message)
+        ) {
           try {
             const outbox = enqueueOutbox({
               accountId: targetAcct,

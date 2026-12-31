@@ -165,7 +165,9 @@ describe('outbound send dispatch', () => {
   it('dispatches image media with quoted options and saves the message row', async () => {
     const sent: SentCall[] = [];
     const runtime = makeRuntime(sent);
-    const file = path.join(tmpDir, 'photo.png');
+    const mediaDir = path.join(tmpDir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const file = path.join(mediaDir, 'photo.png');
     const bytes = Buffer.from([137, 80, 78, 71]);
     fs.writeFileSync(file, bytes);
 
@@ -173,7 +175,7 @@ describe('outbound send dispatch', () => {
       {
         recipientIdentifier: 'chat-a@s.whatsapp.net',
         mediaType: 'image',
-        source: file,
+        source: 'photo.png',
         caption: 'Look at this',
         accountIdentifier: 'default',
         replyToMessageId: 'q-src',
@@ -197,14 +199,16 @@ describe('outbound send dispatch', () => {
   it('dispatches documents with file_name and audio with ptt', async () => {
     const sent: SentCall[] = [];
     const runtime = makeRuntime(sent);
-    const file = path.join(tmpDir, 'file.bin');
+    const mediaDir = path.join(tmpDir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const file = path.join(mediaDir, 'file.bin');
     fs.writeFileSync(file, Buffer.from('abc'));
 
     await sendWhatsAppMedia(
       {
         recipientIdentifier: 'chat-a@s.whatsapp.net',
         mediaType: 'document',
-        source: file,
+        source: 'file.bin',
         fileName: 'report.pdf',
         mimetype: 'application/pdf',
       },
@@ -217,7 +221,7 @@ describe('outbound send dispatch', () => {
       {
         recipientIdentifier: 'chat-a@s.whatsapp.net',
         mediaType: 'audio',
-        source: file,
+        source: 'file.bin',
         ptt: true,
         mimetype: 'audio/ogg',
       },
@@ -236,7 +240,7 @@ describe('outbound send dispatch', () => {
         {
           recipientIdentifier: 'chat-a@s.whatsapp.net',
           mediaType: 'image',
-          source: path.join(tmpDir, 'missing.png'),
+          source: 'missing.png',
         },
         runtime
       ),
@@ -248,7 +252,7 @@ describe('outbound send dispatch', () => {
         {
           recipientIdentifier: 'chat-a@s.whatsapp.net',
           mediaType: 'sticker' as never,
-          source: path.join(tmpDir, 'photo.png'),
+          source: 'photo.png',
         },
         runtime
       ),

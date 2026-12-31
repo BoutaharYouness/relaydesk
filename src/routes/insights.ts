@@ -1,6 +1,6 @@
 import express from 'express';
-import { getPort } from '../config.js';
-import { getDatabase, searchMessages } from '../db/index.js';
+import { getPort, getPublicUrl } from '../config.js';
+import { getDatabase, resolveAccountIdFromDb, searchMessages } from '../db/index.js';
 import { getMcpCapabilitiesSummary } from '../mcp/index.js';
 import { countPushSubscribers } from '../push-subscriptions.js';
 
@@ -27,7 +27,10 @@ export function registerInsightRoutes(app: express.Express): void {
   app.get('/api/search', (req, res) => {
     try {
       const raw = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-      const accountId = typeof req.query.account_id === 'string' ? req.query.account_id : undefined;
+      const rawAccount =
+        typeof req.query.account_id === 'string' ? req.query.account_id.trim() : '';
+      const accountId =
+        rawAccount && rawAccount !== 'all' ? resolveAccountIdFromDb(rawAccount) : undefined;
       if (!raw) {
         res.json({ query: '', count: 0, messages: [] });
         return;
@@ -69,7 +72,10 @@ export function registerInsightRoutes(app: express.Express): void {
         })),
       });
     } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      res
+        .status(/^Unknown account\b/i.test(message) ? 400 : 500)
+        .json({ error: message });
     }
   });
 
@@ -79,8 +85,9 @@ export function registerInsightRoutes(app: express.Express): void {
       const countRow = db.prepare('SELECT COUNT(*) AS count FROM whatsapp_accounts').get() as
         | { count: number }
         | undefined;
-      const host = req.get('host') || `localhost:${getPort()}`;
-      const proto = req.protocol || 'http';
+      const baseUrl = process.env.PUBLIC_URL?.trim()
+        ? getPublicUrl()
+        : `${req.protocol || 'http'}://${req.get('host') || `localhost:${getPort()}`}`;
       const caps = getMcpCapabilitiesSummary();
       res.json({
         status: 'listening',
@@ -89,8 +96,8 @@ export function registerInsightRoutes(app: express.Express): void {
         prompt_count: caps.prompt_count,
         client_count: countPushSubscribers(),
         accounts: Number(countRow?.count) || 0,
-        endpoint: `${proto}://${host}/mcp`,
-        sse_endpoint: `${proto}://${host}/sse`,
+        endpoint: `${baseUrl}/mcp`,
+        sse_endpoint: `${baseUrl}/sse`,
       });
     } catch (err: unknown) {
       res.status(500).json({ error: err instanceof Error ? err.message : String(err) });

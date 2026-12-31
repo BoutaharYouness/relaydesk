@@ -6,9 +6,11 @@ import {
   cancelOutboxItem,
   countOutbox,
   enqueueOutbox,
+  getOutboxItem,
   listOutbox,
   retryOutboxItem,
   summarizeOutboxItem,
+  type OutboxItem,
   type OutboxStatus,
 } from '../../outbound-outbox.js';
 import { getQuietHoursStatus, serializeQuietHoursStatus } from '../../quiet-hours.js';
@@ -44,6 +46,24 @@ function parseScheduleTime(
     return ms;
   }
   throw new Error('Pass send_at (ISO time or Unix timestamp) or in_minutes.');
+}
+
+function assertOutboxAccount(
+  ctx: McpToolContext,
+  item: OutboxItem,
+  account: string | undefined,
+  tool: string
+): void {
+  if (account === undefined) return;
+  const acctId = ctx.resolveAcct(account);
+  if (acctId === 'all') {
+    throw new Error(`${tool} needs a specific account, not "all".`);
+  }
+  if (acctId !== item.account_id) {
+    throw new Error(
+      `Outbox item "${item.id}" belongs to WhatsApp account "${item.account_id}", not "${acctId}".`
+    );
+  }
 }
 
 export function registerOutboxTools(server: McpServer, ctx: McpToolContext): void {
@@ -225,9 +245,13 @@ export function registerOutboxTools(server: McpServer, ctx: McpToolContext): voi
     'Retries a failed outbox delivery now (or after quiet hours if they are active). Resets its attempt counter.',
     {
       outbox_id: z.string().describe('Outbox item id from list_outbox or a queued send response'),
+      account: ctx.accountParam,
     },
-    async ({ outbox_id }) => {
+    async ({ outbox_id, account }) => {
       try {
+        const existing = getOutboxItem(outbox_id);
+        if (!existing) throw new Error(`Outbox item "${outbox_id}" was not found.`);
+        assertOutboxAccount(ctx, existing, account, 'retry_outbox_item');
         const item = retryOutboxItem(outbox_id);
         return jsonToolResult({
           status: 'retry_scheduled',
@@ -244,9 +268,13 @@ export function registerOutboxTools(server: McpServer, ctx: McpToolContext): voi
     'Cancels a pending or failed outbox item (scheduled message, quiet-hours deferral or retry) so it will not be sent.',
     {
       outbox_id: z.string().describe('Outbox item id to cancel'),
+      account: ctx.accountParam,
     },
-    async ({ outbox_id }) => {
+    async ({ outbox_id, account }) => {
       try {
+        const existing = getOutboxItem(outbox_id);
+        if (!existing) throw new Error(`Outbox item "${outbox_id}" was not found.`);
+        assertOutboxAccount(ctx, existing, account, 'cancel_outbox_item');
         const item = cancelOutboxItem(outbox_id);
         return jsonToolResult({
           status: 'cancelled',

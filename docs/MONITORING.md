@@ -18,10 +18,19 @@ The `diagnostics` object is best-effort and never blocks the health response:
   overall and newest incoming-only message timestamp.
 - `seconds_since_last_message`, `seconds_since_last_inbound` — age of those
   timestamps.
-- `last_connection_event_at` — last Baileys `connection.update` or QR event.
-- `accounts_needing_qr` — account ids in `qr_ready` state.
-- `warnings` — machine-readable warnings (`account_qr_ready`,
+- `last_connection_event_at` – last Baileys `connection.update` or QR event
+  across all accounts.
+- `last_connection_event_by_account` – map of account id to ISO timestamp of
+  its latest connection/QR event.
+- `accounts_inbound` – per-account list `{account_id, last_inbound_message_at,
+  seconds_since_last_inbound}`; accounts with no inbound messages yet are
+  included with `null`.
+- `accounts_needing_qr` – account ids in `qr_ready` state.
+- `warnings` – machine-readable warnings (`account_qr_ready`,
   `inbound_silence`, `storage_unavailable`, `database_unavailable`).
+  `account_qr_ready` and `inbound_silence` carry the affected `account_id` so a
+  single silent account does not mask healthy ones; if the grouped query is
+  unavailable the endpoint falls back to the aggregate inbound timestamp.
 
 These fields make the health endpoint useful to an external monitor: alert on
 missing/non-200 responses, a recent connection event that is not `open`,
@@ -40,7 +49,8 @@ ALERT_CHECK_INTERVAL_MS=60000
 ```
 
 - `ALERT_WHATSAPP_TO` accepts comma-separated numbers or JIDs. Empty disables
-  WhatsApp alerts.
+  WhatsApp alert delivery (the monitor loop still starts and logs that alerts
+  are disabled; `/health` diagnostics remain available).
 - `ALERT_WHATSAPP_ACCOUNT` is optional; by default the first connected account
   sends the alert.
 - A warning is sent once while it remains active and is re-armed when it clears.

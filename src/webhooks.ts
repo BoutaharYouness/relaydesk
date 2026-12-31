@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import { isWebhookPrivateIpsAllowed } from './config.js';
 import { getDatabase } from './db/index.js';
-import { assertSafeOutboundHttpUrl, fetchSafeOutboundUrl } from './middleware/url-safety.js';
+import {
+  assertSafeOutboundHttpUrl,
+  discardResponseBody,
+  fetchSafeOutboundUrl,
+} from './middleware/url-safety.js';
 import {
   APP_EVENT_TYPES,
   eventMatchesFilter,
@@ -647,11 +651,13 @@ export async function deliverWebhookDelivery(
       {
         allowPrivateIps: isWebhookPrivateIpsAllowed(),
         label: 'webhook url',
-        followRedirects: !endpoint.bearer_token,
+        // Never follow redirects on signed deliveries: 307/308 would forward
+        // signature headers, bearer tokens, and payload to another origin.
+        followRedirects: false,
         fetchImpl,
       }
     );
-    await response.arrayBuffer().catch(() => undefined);
+    await discardResponseBody(response, 64 * 1024);
     if (response.status >= 200 && response.status < 300) {
       db.prepare(
         `UPDATE webhook_deliveries

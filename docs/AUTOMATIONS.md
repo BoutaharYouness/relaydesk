@@ -23,7 +23,7 @@ rule's account):
 | Condition | Type | Semantics |
 | :--- | :--- | :--- |
 | `text_contains` | string or string[] (1–20, each ≤200 chars) | **All** listed substrings appear in the message text, case-insensitive |
-| `text_matches` | regex string (≤200 chars) | Inline regex matched case-insensitively; validated at rule save; an invalid regex fails validation |
+| `text_matches` | regex string (≤200 chars) | Inline regex matched case-insensitively; validated at rule save. Invalid regexes fail validation; unsafe patterns (backreferences `\1`/`\k<name>`, repetition counts above `1000`, and nested unbounded quantifiers such as `(a+)+` or `(a+){2,}`) are rejected to avoid ReDoS |
 | `chat_jid` | string | Exact chat JID |
 | `chat_contains` | string | Substring of the chat JID |
 | `sender_jid` | string | Exact sender JID |

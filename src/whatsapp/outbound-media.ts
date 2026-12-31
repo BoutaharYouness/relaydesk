@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AnyMessageContent } from '@whiskeysockets/baileys';
-import { isOutboundMediaPrivateIpsAllowed } from '../config.js';
+import { isOutboundMediaPrivateIpsAllowed, resolvePaths } from '../config.js';
 import { fetchSafeOutboundUrl } from '../middleware/url-safety.js';
 
 export type OutboundMediaType = 'image' | 'video' | 'audio' | 'document';
@@ -85,6 +85,62 @@ export interface LoadedOutboundMedia {
   size: number;
 }
 
+/**
+ * Resolve a local media source strictly inside STORAGE_DIR/media.
+ *
+ * Sources must be relative paths without `..` segments. Symlinks are resolved
+ * with realpath and must remain under the media root, so a send-scoped caller
+ * cannot read .env, the SQLite database, or WhatsApp auth keys.
+ */
+function resolveContainedLocalMedia(source: string): { filePath: string; fileName: string } {
+  if (source.includes('\0')) {
+    throw new Error('Local media source path is invalid.');
+  }
+  if (
+    path.isAbsolute(source) ||
+    /^[a-zA-Z]:[\\/]/.test(source) ||
+    /^[\\/]/.test(source)
+  ) {
+    throw new Error(
+      'Local media source must be a relative path inside the RelayDesk media directory.'
+    );
+  }
+  const segments = source.split(/[\\/]+/).filter((segment) => segment.length > 0);
+  if (
+    segments.length === 0 ||
+    segments.some((segment) => segment === '..' || segment === '.')
+  ) {
+    throw new Error(
+      'Local media source must be a relative path inside the RelayDesk media directory.'
+    );
+  }
+
+  const mediaRoot = resolvePaths().mediaDir;
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(mediaRoot);
+  } catch {
+    throw new Error('The RelayDesk media directory is not available.');
+  }
+  const candidate = path.resolve(realRoot, ...segments);
+  let realTarget: string;
+  try {
+    realTarget = fs.realpathSync(candidate);
+  } catch {
+    throw new Error('Local media source not found.');
+  }
+  const relative = path.relative(realRoot, realTarget);
+  if (
+    !relative ||
+    relative === '..' ||
+    relative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relative)
+  ) {
+    throw new Error('Local media source is outside the RelayDesk media directory.');
+  }
+  return { filePath: realTarget, fileName: path.basename(realTarget) };
+}
+
 export interface LoadOutboundMediaOptions {
   mediaType: OutboundMediaType;
   fileName?: string;
@@ -159,22 +215,22 @@ export async function loadOutboundMedia(
   } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
     throw new Error('Unsupported media source. Use a local file path or an http(s) URL.');
   } else {
-    const resolved = path.resolve(trimmed);
+    const { filePath, fileName: localName } = resolveContainedLocalMedia(trimmed);
     let stat: fs.Stats;
     try {
-      stat = fs.statSync(resolved);
+      stat = fs.statSync(filePath);
     } catch {
-      throw new Error(`Media source not found: ${trimmed}`);
+      throw new Error('Local media source not found.');
     }
-    if (!stat.isFile()) throw new Error(`Media source is not a file: ${trimmed}`);
-    if (stat.size === 0) throw new Error(`Media source is empty: ${trimmed}`);
+    if (!stat.isFile()) throw new Error('Local media source is not a file.');
+    if (stat.size === 0) throw new Error('Media source is empty.');
     if (stat.size > MAX_OUTBOUND_MEDIA_BYTES) {
       throw new Error(
         `Media source exceeds the ${Math.round(MAX_OUTBOUND_MEDIA_BYTES / 1024 / 1024)} MB size limit.`
       );
     }
-    buffer = fs.readFileSync(resolved);
-    fileName = path.basename(resolved);
+    buffer = fs.readFileSync(filePath);
+    fileName = localName;
   }
 
   if (buffer.length === 0) throw new Error('Media source is empty.');

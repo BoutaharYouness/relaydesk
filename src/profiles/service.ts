@@ -28,7 +28,7 @@ import {
 
 import { logger } from '../logger.js';
 export const profileEvents = new EventEmitter();
-profileEvents.setMaxListeners(100);
+profileEvents.setMaxListeners(0);
 
 export function emitLiveMessageEvent(msg: ChatMessage): void {
   const raw = msg.raw_json || '';
@@ -1150,35 +1150,40 @@ export function mergeContactProfiles(
       ? `${primary.pinned_notes}\n---\n${secondary.pinned_notes}`
       : primary.pinned_notes || secondary.pinned_notes || null;
 
-  upsertProfileSmartMerge({
-    account_id: effectiveAccountId,
-    jid: primary.jid,
-    display_name: primary.display_name || secondary.display_name || null,
-    phone_number: primary.phone_number || secondary.phone_number || null,
-    core_labels: combinedCoreLabels,
-    custom_tags: combinedCustomTags,
-    pinned_labels: combinedPinnedLabels,
-    relationship: primary.relationship || secondary.relationship || null,
-    bio_and_facts: primary.bio_and_facts || secondary.bio_and_facts || null,
-    communication_style: primary.communication_style || secondary.communication_style || null,
-    preferred_languages: primary.preferred_languages || secondary.preferred_languages || null,
-    ongoing_topics: combinedTopics,
-    writing_guidelines: primary.writing_guidelines || secondary.writing_guidelines || null,
-    pinned_notes: combinedPinnedNotes,
-    shared_details: [...(primary.shared_details || []), ...(secondary.shared_details || [])],
-    merged_jids: mergedJids,
-    allow_overwrite_pinned: true,
-  });
+  // Merging mutates the primary profile, removes the secondary row and
+  // rebuilds baseline stats. Keep all three steps atomic so a failure cannot
+  // leave the contact duplicated or partially merged.
+  const profile = db.transaction(() => {
+    upsertProfileSmartMerge({
+      account_id: effectiveAccountId,
+      jid: primary.jid,
+      display_name: primary.display_name || secondary.display_name || null,
+      phone_number: primary.phone_number || secondary.phone_number || null,
+      core_labels: combinedCoreLabels,
+      custom_tags: combinedCustomTags,
+      pinned_labels: combinedPinnedLabels,
+      relationship: primary.relationship || secondary.relationship || null,
+      bio_and_facts: primary.bio_and_facts || secondary.bio_and_facts || null,
+      communication_style: primary.communication_style || secondary.communication_style || null,
+      preferred_languages: primary.preferred_languages || secondary.preferred_languages || null,
+      ongoing_topics: combinedTopics,
+      writing_guidelines: primary.writing_guidelines || secondary.writing_guidelines || null,
+      pinned_notes: combinedPinnedNotes,
+      shared_details: [...(primary.shared_details || []), ...(secondary.shared_details || [])],
+      merged_jids: mergedJids,
+      allow_overwrite_pinned: true,
+    });
 
-  db.prepare('DELETE FROM contact_profiles WHERE account_id = ? AND jid = ?').run(
-    effectiveAccountId,
-    secondary.jid
-  );
+    db.prepare('DELETE FROM contact_profiles WHERE account_id = ? AND jid = ?').run(
+      effectiveAccountId,
+      secondary.jid
+    );
 
-  const { profile } = rebuildContactProfile(primary.jid, {
-    markNeedsAiRefresh: true,
-    accountId: effectiveAccountId,
-  });
+    return rebuildContactProfile(primary.jid, {
+      markNeedsAiRefresh: true,
+      accountId: effectiveAccountId,
+    }).profile;
+  })();
   return profile ? enrichProfileForUi(profile, true) : null;
 }
 

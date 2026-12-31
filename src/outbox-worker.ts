@@ -22,6 +22,7 @@ import {
   markOutboxSent,
   outboxBackoffMs,
   recoverStuckOutbox,
+  recoverStuckOutboundDrafts,
   rescheduleOutbox,
 } from './outbound-outbox.js';
 import { markProfileRefreshedAfterReply } from './profiles/index.js';
@@ -77,6 +78,27 @@ export async function processOutboxOnce(
   const sendMedia =
     options.sendMedia ??
     ((input: SendWhatsAppMediaInput) => sendWhatsAppMedia(input));
+  const safeAudit = (input: Parameters<typeof recordOutboundAudit>[0]): void => {
+    try {
+      recordOutboundAudit(input);
+    } catch (err) {
+      logger.warn({ err }, '[outbox] Failed to record outbound audit entry');
+    }
+  };
+  // Recover stale `sending` claims before selecting due work. Only rows older
+  // than the grace period are reset so an in-flight send is never re-claimed.
+  try {
+    const recoveredItems = recoverStuckOutbox(now);
+    const recoveredDrafts = recoverStuckOutboundDrafts(now);
+    if (recoveredItems > 0 || recoveredDrafts > 0) {
+      logger.warn(
+        { recovered_items: recoveredItems, recovered_drafts: recoveredDrafts },
+        '[outbox] Recovered stale sending claims'
+      );
+    }
+  } catch (err) {
+    logger.warn({ err }, '[outbox] Could not recover stale sending claims');
+  }
   const due = dueOutboxItems(now, options.maxItems ?? 20);
   const result: ProcessOutboxResult = {
     processed: 0,
@@ -150,11 +172,26 @@ export async function processOutboxOnce(
           item.account_id,
           item.reply_to_message_id || undefined
         );
-        markOutboxSent(item.id, {
-          accountId: sent.accountId,
-          messageId: sent.messageId,
-          now,
-        });
+        // From here the message has left the device. Bookkeeping failures must
+        // never be classified as a transient send failure (that would resend).
+        try {
+          markOutboxSent(item.id, {
+            accountId: sent.accountId,
+            messageId: sent.messageId,
+            now,
+          });
+        } catch (err) {
+          logger.error({ err, outbox_id: item.id }, '[outbox] Message sent but outbox status update failed');
+          try {
+            markOutboxFailed(item.id, {
+              attempts: item.attempts + 1,
+              error: `Message delivered but local status update failed: ${err instanceof Error ? err.message : String(err)}`,
+              now,
+            });
+          } catch {
+            // Leave the row for recovery; never requeue automatically here.
+          }
+        }
         if (item.draft_id) {
           try {
             markOutboundDraftSent(item.draft_id, {
@@ -164,10 +201,10 @@ export async function processOutboxOnce(
               now,
             });
           } catch (err) {
-            logger.warn({ err, draft_id: item.draft_id }, '[outbox] Could not mark draft sent');
+            logger.error({ err, draft_id: item.draft_id }, '[outbox] Message sent but draft status update failed');
           }
         }
-        recordOutboundAudit({
+        safeAudit({
           accountId: sent.accountId,
           tool: 'outbox_delivery',
           status: 'sent',
@@ -216,11 +253,26 @@ export async function processOutboxOnce(
         replyToMessageId: item.reply_to_message_id ?? undefined,
         accountIdentifier: item.account_id,
       });
-      markOutboxSent(item.id, {
-        accountId: sent.accountId,
-        messageId: sent.messageId,
-        now,
-      });
+      // From here the media has left the device. Bookkeeping failures must
+      // never be classified as a transient send failure (that would resend).
+      try {
+        markOutboxSent(item.id, {
+          accountId: sent.accountId,
+          messageId: sent.messageId,
+          now,
+        });
+      } catch (err) {
+        logger.error({ err, outbox_id: item.id }, '[outbox] Media sent but outbox status update failed');
+        try {
+          markOutboxFailed(item.id, {
+            attempts: item.attempts + 1,
+            error: `Message delivered but local status update failed: ${err instanceof Error ? err.message : String(err)}`,
+            now,
+          });
+        } catch {
+          // Leave the row for recovery; never requeue automatically here.
+        }
+      }
       if (item.draft_id) {
         try {
           markOutboundDraftSent(item.draft_id, {
@@ -230,10 +282,10 @@ export async function processOutboxOnce(
             now,
           });
         } catch (err) {
-          logger.warn({ err, draft_id: item.draft_id }, '[outbox] Could not mark draft sent');
+          logger.error({ err, draft_id: item.draft_id }, '[outbox] Media sent but draft status update failed');
         }
       }
-      recordOutboundAudit({
+      safeAudit({
         accountId: sent.accountId,
         tool: 'outbox_delivery',
         status: 'sent',
@@ -278,7 +330,7 @@ export async function processOutboxOnce(
             logger.warn({ err: draftErr, draft_id: item.draft_id }, '[outbox] Could not mark draft failed');
           }
         }
-        recordOutboundAudit({
+        safeAudit({
           accountId: item.account_id,
           tool: 'outbox_delivery',
           status: /opted out/i.test(message) ? 'blocked' : 'failed',
@@ -378,8 +430,12 @@ export function startOutboxWorker(): void {
   if (workerTimer) return;
 
   const recovered = recoverStuckOutbox();
-  if (recovered > 0) {
-    logger.warn({ recovered }, '[outbox] Recovered items left sending by a previous process');
+  const recoveredDrafts = recoverStuckOutboundDrafts();
+  if (recovered > 0 || recoveredDrafts > 0) {
+    logger.warn(
+      { recovered, recovered_drafts: recoveredDrafts },
+      '[outbox] Recovered items left sending by a previous process'
+    );
   }
 
   const tick = async () => {

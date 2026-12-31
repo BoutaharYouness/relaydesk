@@ -64,15 +64,15 @@ Detailed design notes: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`PROJECT_ANALYSIS.
 | :--- | :--- |
 | Runtime & Language | Node.js `>=20` (tested on 20 & 22 in CI), TypeScript (`strict: true`, ESM) |
 | MCP | `@modelcontextprotocol/sdk` `^1.32.3` (Streamable HTTP + SSE) |
-| WhatsApp Protocol | `@whiskeysockets/baileys` `^7.3.0` |
-| Persistence | `better-sqlite3` `^11.8.1` (WAL mode + FTS5 virtual tables) |
+| WhatsApp Protocol | `@whiskeysockets/baileys` `^7.3.1` |
+| Persistence | `better-sqlite3` `^12.11.1` (WAL mode + FTS5 virtual tables) |
 | HTTP & Security | Express 5, `cors`, `pino`, `zod` 4, custom security headers, SSRF guard, scrypt + HMAC-SHA256 |
 | Frontend | Vanilla HTML/CSS/JS zero-build SPA (`/profiles`) + local SVG QR renderer |
 | Container | Multi-stage `node:22-slim` Dockerfile, non-root `node` user, optional `ffmpeg` |
 
 ## 5. Requirements
 
-- **Docker path**: Docker Desktop or Docker Engine + Docker Compose v2.
+- **Docker path**: Docker Desktop or Docker Engine + Docker Compose v2.24+ (the optional `.env` `env_file` long syntax requires Compose v2.24+; omit or adjust that block on older Compose).
 - **Node.js path**: Node.js `20.x` or `22.x`, npm, and a C++ build toolchain (`python3`, `make`, `g++`) if compiling `better-sqlite3` from source.
 - **Optional**: `ffmpeg` on `PATH` for `view_media` audio → MP3 conversion (or `INSTALL_FFMPEG=true` in Docker).
 
@@ -156,15 +156,18 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 | `STORAGE_DIR` | `./data` (Node.js) / `/data` (Docker) | Persistent storage for SQLite DB (`db/whatsapp.db`), auth keys, logs, and media |
 | `CRM_PASSWORD` | empty | Dedicated password for the `/profiles` Auth Wall |
 | `API_KEY` | empty | Legacy single admin key for `/mcp`, `/sse`, `/messages`, and `/api/*` |
-| `API_KEYS` | empty | Scoped keys: `label:scopes:token;...` (`read`, `draft`, `send`, `admin`) |
-| `CORS_ORIGIN` | empty | Comma-separated origin allowlist; empty = same-origin only |
+| `API_KEYS` | empty | Scoped keys: `label:scopes:token;...` (`read`, `draft`, `send`, `admin`). Non-blank with zero valid entries fails startup |
+| `CORS_ORIGIN` | empty | Comma-separated origin allowlist for reads; empty = same-origin only |
 | `RATE_LIMIT_RPM` | `120` | Per-IP requests/min on `/api`, `/mcp`, `/sse`, `/messages`, `/qr`, `/media` (`0` disables) |
+| `MCP_SESSION_TTL_MS` | `1800000` | Idle Streamable HTTP MCP session expiry (30 min) |
+| `MCP_MAX_SESSIONS` / `MCP_MAX_SSE_SESSIONS` | `200` / `100` | Concurrent MCP session caps (`503` beyond cap) |
+| `TRUST_PROXY` | `loopback` | Express proxy trust for rate limiting, login lockout and secure cookies |
 | `OUTBOUND_CONFIRMATION` | `off` | Set `required` to convert direct sends into drafts awaiting human approval |
 | `QUIET_HOURS_START` / `END` / `TZ` | empty / `UTC` | Daily window deferring automated outbound sends into the outbox |
 | `OUTBOX_ENABLED` | `true` | Durable scheduled & retry delivery worker |
 | `WEBHOOKS_ENABLED` | `true` | Signed HTTP webhook dispatcher |
-| `WEBHOOK_ALLOW_PRIVATE_IPS` | `true` | Allow localhost/private webhook targets (cloud metadata is always blocked) |
-| `OUTBOUND_MEDIA_ALLOW_PRIVATE_IPS` | `false` | Block private/loopback IP fetches in `send_media` by default (SSRF protection) |
+| `WEBHOOK_ALLOW_PRIVATE_IPS` | `true` | Allow localhost/private webhook targets after DNS validation (cloud metadata is always blocked; signed deliveries never follow redirects) |
+| `OUTBOUND_MEDIA_ALLOW_PRIVATE_IPS` | `false` | Block private/loopback/link-local fetches in `send_media` by default (DNS-validated SSRF protection; local files must be relative paths inside `STORAGE_DIR/media`) |
 | `EMBEDDINGS_PROVIDER` | `hash` | Offline hashed n-grams or an external `/embeddings` endpoint |
 | `SKIP_WHATSAPP_INIT` | `false` | Skip Baileys sockets for UI/API development |
 | `DEMO_MODE` | `false` | Read-only showcase mode with seeded synthetic data |
@@ -262,8 +265,9 @@ Grouped by domain (every tool is enforced by `src/mcp/tool-scopes.ts`):
 | `GET /api/auth/session` | Public | Auth/setup state |
 | `POST /api/auth/setup` · `login` · `logout` | Public (rate-limited) | First-run setup, login, logout |
 | `GET /api/mcp/status` | Read | Dynamic tool, resource, prompt, and push-client counts |
-| `GET /api/accounts` · `POST` · `PUT /:id` · `DELETE /:id` | Read / Admin | Account CRUD (QR payloads redacted) |
-| `GET /api/accounts/:id/qr.svg` | Admin / Session | Local SVG QR code |
+| `GET /api/accounts` | Read | List accounts (QR payloads redacted) |
+| `POST /api/accounts` · `PUT /:id` · `DELETE /:id` | Admin / Session | Create/update/delete accounts; `is_primary` must be boolean |
+| `GET /api/accounts/:id/qr.svg` | Admin / Session | Local SVG QR code (`read` keys get `403`) |
 | `GET /api/profiles` · `GET /api/search` · `GET /api/analytics` | Read | CRM profiles, FTS5 search, analytics |
 | `GET /api/outbound/drafts` · `/api/outbox` · `/api/tasks` | Read / Admin | Operational management APIs |
 | `GET /media/:messageId` | Read / Session | On-demand decrypted media (`private, no-store`) |
@@ -301,9 +305,12 @@ See [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) for detailed logs and r
 
 ## 15. Security Guidelines
 
-- Always set `CRM_PASSWORD` and scoped `API_KEYS` before exposing RelayDesk beyond localhost.
+- Always set `CRM_PASSWORD` and scoped `API_KEYS` before exposing RelayDesk beyond localhost. A non-blank `API_KEYS` with no valid entries fails closed at startup.
 - Terminate TLS at a reverse proxy and set `PUBLIC_URL=https://...` so cookies gain `Secure` and HSTS is enabled.
+- Browser-authenticated mutations under `/api` require same-origin requests (cross-origin cookie mutations get `403`). `CORS_ORIGIN` only widens read access; do not rely on it for CSRF protection.
+- Treat `send_media` local sources as relative paths inside `STORAGE_DIR/media`; absolute paths and traversal/symlink escapes are rejected. Remote media and webhook targets are DNS-validated against SSRF; signed webhooks never follow redirects.
 - Enable `OUTBOUND_CONFIRMATION=required` to require human approval before client-initiated sends.
+- MCP session ids are bound to the credential that opened them and active sessions are capped (`MCP_MAX_SESSIONS`, `MCP_MAX_SSE_SESSIONS`); unknown session ids return `404`.
 - **Storage note**: SQLite WAL files and Baileys auth keys in `STORAGE_DIR` are **not encrypted at rest** by RelayDesk. Protect the volume with OS/disk encryption and `chmod 700`.
 - Report vulnerabilities privately — see [`SECURITY.md`](SECURITY.md).
 
@@ -325,7 +332,7 @@ npm run typecheck && npm run build && npm test
 npm run test:coverage
 ```
 
-Tests use Node's built-in test runner (`node --import tsx --test`). Live WhatsApp WebSocket tests are excluded by design because they require real phone credentials; all core subsystems, MCP tools/resources/prompts, auth, SSRF guards, rate limits, backups, and demo mode are tested offline against isolated temp SQLite databases.
+Tests use Node's built-in test runner (`node --import tsx --test`). Live WhatsApp WebSocket tests are excluded by design because they require real phone credentials; all core subsystems, MCP tools/resources/prompts, auth/same-origin/scope guards, SSRF/webhook hardening, draft/outbox state-machine regressions, rate limits, backups, and demo mode are tested offline against isolated temp SQLite databases. See [`docs/TESTING.md`](docs/TESTING.md) or the test suite for manual WhatsApp verification steps.
 
 ## 18. Roadmap
 
@@ -342,6 +349,7 @@ See [`ROADMAP.md`](ROADMAP.md) for implemented v1.0.0 capabilities and planned v
 - [`docs/BACKUPS.md`](docs/BACKUPS.md) — Backup & restore guide
 - [`docs/DEMO_MODE.md`](docs/DEMO_MODE.md) — Read-only demo showcase
 - [`docs/MONITORING.md`](docs/MONITORING.md) — Health diagnostics & alerts
+- [`docs/TESTING.md`](docs/TESTING.md) — Automated checks and manual WhatsApp verification
 - [`docs/PROFILE_REFRESH.md`](docs/PROFILE_REFRESH.md) — Contact profile refresh lifecycle
 
 ## 20. License & Attribution

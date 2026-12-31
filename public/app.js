@@ -38,6 +38,7 @@ let toastTimer = null;
 let outboundDrafts = [];
 let outboundDraftsStatus = 'pending';
 let outboundDraftsLoading = false;
+let outboundDraftsError = '';
 let pendingOutboundCount = 0;
 
 let appStarted = false;
@@ -769,7 +770,7 @@ async function setCategory(category) {
   renderList();
 }
 
-async function loadProfiles(preserveSelection = true) {
+async function loadProfiles(preserveSelection = true, refreshDetail = preserveSelection) {
   const params = new URLSearchParams();
   if (selectedAccountId && selectedAccountId !== 'all') params.set('account_id', selectedAccountId);
   const url = '/api/profiles' + (params.toString() ? '?' + params.toString() : '');
@@ -811,7 +812,7 @@ async function loadProfiles(preserveSelection = true) {
     const still = allProfiles.find(
       (profile) => profile.jid === selectedJid && (profile.account_id || 'default') === selectedProfileAccountId
     );
-    if (still) {
+    if (still && refreshDetail) {
       await fetchAndRenderDetail(selectedJid, still.account_id || selectedProfileAccountId);
     }
     return;
@@ -855,21 +856,31 @@ function goBackToContacts() {
   if (selected && selected.scrollIntoView) selected.scrollIntoView({ block: 'nearest' });
 }
 
+let detailRequestSeq = 0;
+
 async function fetchAndRenderDetail(jid, accountId) {
-  if (!selectedDetail || selectedDetail.jid !== jid || (selectedDetail.account_id || 'default') !== (accountId || 'default')) {
+  const requestSeq = ++detailRequestSeq;
+  const targetAccountId = accountId || 'default';
+  if (!selectedDetail || selectedDetail.jid !== jid || (selectedDetail.account_id || 'default') !== targetAccountId) {
     renderDetailSkeleton();
   }
   let data;
   try {
     const res = await apiFetch(
-      '/api/profiles/' + encodeURIComponent(jid) + '?account_id=' + encodeURIComponent(accountId || 'default')
+      '/api/profiles/' + encodeURIComponent(jid) + '?account_id=' + encodeURIComponent(targetAccountId)
     );
     if (!res.ok) throw new Error('Profile request failed');
     data = await res.json();
   } catch {
+    // Ignore stale failures after the user selected another contact.
+    if (requestSeq !== detailRequestSeq) return;
+    if (selectedJid !== jid || selectedProfileAccountId !== targetAccountId) return;
     renderEmptyDetail('Could not load this contact', 'The profile may have been removed, or the server is unavailable. Pick another contact.');
     return;
   }
+  // A newer selection started while this request was in flight; drop it.
+  if (requestSeq !== detailRequestSeq) return;
+  if (selectedJid !== jid || selectedProfileAccountId !== targetAccountId) return;
   if (!data || !data.profile) return;
   selectedDetail = data.profile;
   selectedProfileAccountId = selectedDetail.account_id || accountId || 'default';
@@ -2052,7 +2063,7 @@ function followupRowHtml(item, selectedKey) {
     '<div class="q-av">' + escapeHtml(getInitials(formatFallbackName(p))) + '</div>' +
     '<div class="q-main"><div class="q-line1"><span class="q-name">' + escapeHtml(formatFallbackName(p)) + '</span>' + followupDrift(item) + '</div>' +
     '<div class="q-promise">' + promise + '</div>' +
-    '<div class="q-meta">' + meta.map((entry) => '<span>' + entry + '</span>').join('<span class="sep"></span>') + '</div></div>' +
+    '<div class="q-meta">' + meta.map((entry) => '<span>' + escapeHtml(String(entry)) + '</span>').join('<span class="sep"></span>') + '</div></div>' +
     '<div class="q-right-meta"><button class="btn' + (item.kind === 'commitment' ? '' : ' ghost') +
     '" type="button" data-action="' + (item.kind === 'commitment' ? 'review-draft' : 'select-followup') + '" data-jid="' + escapeHtml(p.jid) + '" data-account="' + escapeHtml(id) + '" style="height:26px;font-size:11px">' +
     (item.kind === 'commitment' ? 'Review draft' : 'Draft reply') + '</button></div></div>';
@@ -2275,15 +2286,17 @@ async function refreshOutboundCount() {
 async function loadOutboundDrafts(status) {
   if (status) outboundDraftsStatus = status;
   outboundDraftsLoading = true;
+  outboundDraftsError = '';
   if (activeView === 'outbox') renderOutboxView();
   try {
     const res = await apiFetch('/api/outbound/drafts?status=' + encodeURIComponent(outboundDraftsStatus) + '&limit=50');
-    if (!res.ok) throw new Error('Draft request failed');
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Draft request failed');
     outboundDrafts = Array.isArray(data.drafts) ? data.drafts : [];
     pendingOutboundCount = Number(data.pending_count) || 0;
-  } catch {
+  } catch (err) {
     outboundDrafts = [];
+    outboundDraftsError = err instanceof Error ? err.message : 'Could not load outbound drafts';
   }
   outboundDraftsLoading = false;
   updateNavCounts();
@@ -2326,6 +2339,10 @@ function renderOutboxView() {
   let body;
   if (outboundDraftsLoading && !outboundDrafts.length) {
     body = '<div class="empty-list" style="padding:60px 24px">Loading drafts…</div>';
+  } else if (outboundDraftsError) {
+    body = '<div class="empty-list" style="padding:60px 24px">Could not load drafts: ' +
+      escapeHtml(outboundDraftsError) +
+      '<br><button class="btn-sec" type="button" data-action="outbox-refresh" style="margin-top:10px">Retry</button></div>';
   } else if (!outboundDrafts.length) {
     body = '<div class="empty-list" style="padding:60px 24px">No ' +
       (outboundDraftsStatus === 'all' ? '' : escapeHtml(outboundDraftsStatus) + ' ') +
@@ -2392,8 +2409,82 @@ function renderOutboxView() {
       '<div class="q-kbar"><span>MCP agents draft · humans approve</span>' +
         '<span class="mono" style="margin-left:auto">Edits are kept as writing-style signals</span></div>' +
       '<div style="overflow-y:auto;padding:16px 0 40px;flex:1">' + body + '</div>' +
-    '</section></div>';
+    '</section></div>' + outboxMobileHtml();
   updateNavCounts();
+}
+
+function outboxMobileHtml() {
+  const filters = [
+    ['pending', 'Pending'],
+    ['approved', 'Approved'],
+    ['failed', 'Failed'],
+    ['all', 'All'],
+  ].map(([value, label]) => {
+    const active = outboundDraftsStatus === value;
+    return '<button class="btn-sec" type="button" data-action="outbox-status" data-status="' + value + '"' +
+      (active ? ' style="background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-ink)"' : '') +
+      '>' + label + '</button>';
+  }).join('');
+  let content;
+  if (outboundDraftsLoading && !outboundDrafts.length) {
+    content = '<div class="empty-list" style="padding:30px 12px">Loading drafts</div>';
+  } else if (outboundDraftsError) {
+    content = '<div class="empty-list" style="padding:30px 12px">Could not load drafts: ' +
+      escapeHtml(outboundDraftsError) +
+      '<br><button class="btn-sec" type="button" data-action="outbox-refresh" style="margin-top:10px">Retry</button></div>';
+  } else if (!outboundDrafts.length) {
+    content = '<div class="empty-list" style="padding:30px 12px">No ' +
+      (outboundDraftsStatus === 'all' ? '' : escapeHtml(outboundDraftsStatus) + ' ') +
+      'drafts waiting.</div>';
+  } else {
+    content = outboundDrafts.map((draft) => {
+      const id = escapeHtml(draft.draft_id);
+      const editable = ['pending', 'failed'].includes(draft.status);
+      const sendable = draft.status === 'approved';
+      const recipient = draft.recipient_jid
+        ? String(draft.recipient_jid).replace(/@s\.whatsapp\.net$/, '')
+        : (draft.recipient || 'Recipient');
+      const bodyText = draft.kind === 'media' ? (draft.caption || '') : (draft.text || '');
+      let actions = '';
+      if (editable) {
+        actions = '<div class="draft-actions" style="margin-top:8px">' +
+          '<button class="btn-send" type="button" data-action="approve-outbound-draft" data-draft-id="' + id + '">' +
+          (draft.status === 'failed' ? 'Retry approval &amp; send' : 'Approve &amp; send') + '</button>' +
+          '<button class="btn-sec" type="button" data-action="reject-outbound-draft" data-draft-id="' + id + '">Reject</button></div>';
+      } else if (sendable) {
+        actions = '<div class="draft-actions" style="margin-top:8px">' +
+          '<button class="btn-send" type="button" data-action="send-outbound-draft" data-draft-id="' + id + '">Send now</button>' +
+          '<button class="btn-sec" type="button" data-action="reject-outbound-draft" data-draft-id="' + id + '">Reject</button></div>';
+      }
+      return '<article class="m-item" style="flex-direction:column;align-items:stretch">' +
+        '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center">' +
+          '<strong style="font-size:12.5px">' + escapeHtml(recipient) + '</strong>' +
+          outboundStatusBadge(draft.status) + '</div>' +
+        '<div class="mono" style="font-size:10px;color:var(--muted)">' +
+          escapeHtml(draft.account_id || 'default') +
+          (draft.created_by ? ' / by ' + escapeHtml(draft.created_by) : '') + '</div>' +
+        (draft.kind === 'media'
+          ? '<div class="mono" style="font-size:10.5px;color:var(--muted)">Attachment: ' +
+            escapeHtml(draft.media_type || 'media') + ' / ' + escapeHtml(draft.source || '') + '</div>'
+          : '') +
+        '<div class="mb-draft" style="margin:8px 0 0">' + escapeHtml(bodyText) + '</div>' +
+        (draft.error ? '<div style="margin-top:6px;color:var(--amber);font-size:11px">' + escapeHtml(draft.error) + '</div>' : '') +
+        actions + '</article>';
+    }).join('');
+  }
+  return '<div class="m-shell outbox-mobile">' +
+    '<header class="m-head"><div><div class="kicker">RelayDesk</div><h1>Outbound Approvals</h1></div>' +
+      '<span class="mcp-dot mono">' + pendingOutboundCount + ' pending</span></header>' +
+    '<main class="m-body">' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">' + filters +
+        '<button class="btn-sec" type="button" data-action="outbox-refresh">Refresh</button></div>' +
+      content +
+    '</main>' +
+    '<nav class="m-nav"><button type="button" data-nav="contacts">Contacts</button>' +
+      '<button type="button" data-nav="followups">Follow-Ups</button>' +
+      '<button type="button" data-nav="outbox" class="active">Outbound</button>' +
+      '<button type="button" data-nav="agents">MCP</button></nav>' +
+    '</div>';
 }
 
 async function navigateTo(view) {
@@ -2729,16 +2820,30 @@ function escapeRegex(value) {
 }
 
 function highlightText(text, query) {
-  let html = escapeHtml(String(text || ''));
+  const source = String(text || '');
   const tokens = Array.from(new Set((query || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []))
     .filter((token) => token.length > 1)
-    .slice(0, 6);
-  for (const token of tokens) {
-    try {
-      html = html.replace(new RegExp('(' + escapeRegex(token) + ')', 'gi'), '<mark>$1</mark>');
-    } catch {}
+    .slice(0, 6)
+    .sort((a, b) => b.length - a.length);
+  if (!tokens.length) return escapeHtml(source);
+  // Match on the raw text and escape each slice separately so query tokens
+  // can never match inside HTML entities produced by escapeHtml().
+  let pattern;
+  try {
+    pattern = new RegExp('(' + tokens.map(escapeRegex).join('|') + ')', 'giu');
+  } catch {
+    return escapeHtml(source);
   }
-  return html;
+  let out = '';
+  let last = 0;
+  for (const match of source.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    if (index > last) out += escapeHtml(source.slice(last, index));
+    out += '<mark>' + escapeHtml(match[0]) + '</mark>';
+    last = index + match[0].length;
+  }
+  if (last < source.length) out += escapeHtml(source.slice(last));
+  return out;
 }
 
 function matchContacts(query) {
@@ -3090,8 +3195,10 @@ function connectLiveEvents() {
   liveEventSource.addEventListener('profile_updated', () => {
     if (liveRefreshTimer) clearTimeout(liveRefreshTimer);
     liveRefreshTimer = setTimeout(async () => {
+      // Never reload the detail pane while the user has unsaved edits on
+      // screen (inline rename or the edit tab form); only refresh the list.
       const skipDetail = editingName || activeTab === 'edit';
-      await loadProfiles(!skipDetail);
+      await loadProfiles(!skipDetail, !skipDetail);
     }, 600);
   });
 

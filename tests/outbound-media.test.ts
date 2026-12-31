@@ -31,12 +31,14 @@ describe('outbound media loading', () => {
     delete process.env.STORAGE_DIR;
   });
 
-  it('loads a local file and infers filename and MIME type', async () => {
-    const file = path.join(tmpDir, 'photo.PNG');
+  it('loads a local file from the media directory and infers filename and MIME type', async () => {
+    const mediaDir = path.join(tmpDir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const file = path.join(mediaDir, 'photo.PNG');
     const bytes = Buffer.from([137, 80, 78, 71]);
     fs.writeFileSync(file, bytes);
 
-    const loaded = await loadOutboundMedia(file, { mediaType: 'image' });
+    const loaded = await loadOutboundMedia('photo.PNG', { mediaType: 'image' });
     assert.deepEqual(loaded.buffer, bytes);
     assert.equal(loaded.fileName, 'photo.PNG');
     assert.equal(loaded.mimetype, 'image/png');
@@ -47,9 +49,11 @@ describe('outbound media loading', () => {
   });
 
   it('honours file_name and mimetype overrides', async () => {
-    const file = path.join(tmpDir, 'blob.bin');
+    const mediaDir = path.join(tmpDir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const file = path.join(mediaDir, 'blob.bin');
     fs.writeFileSync(file, Buffer.from('hello'));
-    const loaded = await loadOutboundMedia(file, {
+    const loaded = await loadOutboundMedia('blob.bin', {
       mediaType: 'document',
       fileName: '../report.pdf',
       mimetype: 'application/pdf',
@@ -59,26 +63,67 @@ describe('outbound media loading', () => {
   });
 
   it('rejects missing paths, directories, empty files, bad protocols and oversized files', async () => {
+    const mediaDir = path.join(tmpDir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
     await assert.rejects(
-      loadOutboundMedia(path.join(tmpDir, 'missing.png'), { mediaType: 'image' }),
+      loadOutboundMedia('missing.png', { mediaType: 'image' }),
       /not found/i
     );
-    await assert.rejects(loadOutboundMedia(tmpDir, { mediaType: 'image' }), /not a file/i);
+    const subdir = path.join(mediaDir, 'subdir');
+    fs.mkdirSync(subdir, { recursive: true });
+    await assert.rejects(loadOutboundMedia('subdir', { mediaType: 'image' }), /not a file/i);
     await assert.rejects(loadOutboundMedia('', { mediaType: 'image' }), /source is required/i);
     await assert.rejects(
       loadOutboundMedia('ftp://example.com/pic.png', { mediaType: 'image' }),
       /unsupported media source/i
     );
 
-    const empty = path.join(tmpDir, 'empty.txt');
+    const empty = path.join(mediaDir, 'empty.txt');
     fs.writeFileSync(empty, '');
-    await assert.rejects(loadOutboundMedia(empty, { mediaType: 'document' }), /empty/i);
+    await assert.rejects(loadOutboundMedia('empty.txt', { mediaType: 'document' }), /empty/i);
 
-    const big = path.join(tmpDir, 'big.bin');
+    const big = path.join(mediaDir, 'big.bin');
     const fd = fs.openSync(big, 'w');
     fs.ftruncateSync(fd, MAX_OUTBOUND_MEDIA_BYTES + 1);
     fs.closeSync(fd);
-    await assert.rejects(loadOutboundMedia(big, { mediaType: 'document' }), /size limit/i);
+    await assert.rejects(loadOutboundMedia('big.bin', { mediaType: 'document' }), /size limit/i);
+  });
+
+  it('confines local media to relative paths inside the media directory', async () => {
+    const mediaDir = path.join(tmpDir, 'media');
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const secret = path.join(tmpDir, 'secret.txt');
+    fs.writeFileSync(secret, 'top secret');
+
+    // Absolute, drive-qualified, UNC and traversal paths are all rejected.
+    await assert.rejects(
+      loadOutboundMedia(secret, { mediaType: 'document' }),
+      /relative path inside the RelayDesk media directory/i
+    );
+    await assert.rejects(
+      loadOutboundMedia(path.join(mediaDir, 'photo.png'), { mediaType: 'image' }),
+      /relative path inside the RelayDesk media directory/i
+    );
+    for (const source of ['../secret.txt', 'sub/../../secret.txt', '..\\secret.txt', 'photo\u0000.png']) {
+      await assert.rejects(
+        loadOutboundMedia(source, { mediaType: 'document' }),
+        /relative path inside the RelayDesk media directory|invalid/i
+      );
+    }
+
+    // A symlink inside the media directory that points outside must be rejected.
+    const link = path.join(mediaDir, 'escape-link.txt');
+    try {
+      fs.symlinkSync(secret, link);
+    } catch {
+      // Windows without Developer Mode cannot create symlinks; the path checks
+      // above still cover traversal and absolute paths there.
+      return;
+    }
+    await assert.rejects(
+      loadOutboundMedia('escape-link.txt', { mediaType: 'document' }),
+      /outside the RelayDesk media directory/i
+    );
   });
 
   it('downloads an http URL and uses its content-type and path filename', async () => {

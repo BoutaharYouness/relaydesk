@@ -69,6 +69,29 @@ function resolveExistingDraft(id: string): OutboundDraft {
   return draft;
 }
 
+/** When an account is supplied, ensure the draft belongs to it. */
+function assertDraftAccount(
+  ctx: McpToolContext,
+  draft: OutboundDraft,
+  account: string | undefined,
+  tool: string,
+  requireSpecific: boolean
+): void {
+  if (account === undefined) return;
+  const acctId = ctx.resolveAcct(account);
+  if (acctId === 'all') {
+    if (requireSpecific) {
+      throw new Error(`${tool} needs a specific account, not "all".`);
+    }
+    return;
+  }
+  if (acctId !== draft.account_id) {
+    throw new Error(
+      `Draft "${draft.id}" belongs to WhatsApp account "${draft.account_id}", not "${acctId}".`
+    );
+  }
+}
+
 export function registerDraftTools(server: McpServer, ctx: McpToolContext): void {
   server.tool(
     'create_outbound_draft',
@@ -157,10 +180,12 @@ export function registerDraftTools(server: McpServer, ctx: McpToolContext): void
     'Returns one outbound draft by id, including its status, content and any edit history.',
     {
       draft_id: z.string().describe('Draft id returned by create_outbound_draft'),
+      account: ctx.accountParam,
     },
-    async ({ draft_id }) => {
+    async ({ draft_id, account }) => {
       try {
         const draft = resolveExistingDraft(draft_id);
+        assertDraftAccount(ctx, draft, account, 'get_outbound_draft', false);
         return jsonToolResult({ draft: summarizeOutboundDraft(draft) });
       } catch (err) {
         return errorToolResult('Error reading outbound draft', err);
@@ -215,9 +240,8 @@ export function registerDraftTools(server: McpServer, ctx: McpToolContext): void
     async ({ draft_id, text, caption, recipient_number, account }) => {
       try {
         const draft = resolveExistingDraft(draft_id);
-        const acctId =
-          draft.account_id ||
-          (ctx.resolveAcct(account) === 'all' ? undefined : ctx.resolveAcct(account));
+        assertDraftAccount(ctx, draft, account, 'update_outbound_draft', true);
+        const acctId = draft.account_id;
         if (!acctId) throw new Error('Could not determine the draft account.');
         if (text !== undefined && caption !== undefined) {
           throw new Error('Pass only one of text (text drafts) or caption (media drafts).');
@@ -255,9 +279,12 @@ export function registerDraftTools(server: McpServer, ctx: McpToolContext): void
     'Cancels a pending outbound draft so it can no longer be sent.',
     {
       draft_id: z.string().describe('Draft id to cancel'),
+      account: ctx.accountParam,
     },
-    async ({ draft_id }) => {
+    async ({ draft_id, account }) => {
       try {
+        const existing = resolveExistingDraft(draft_id);
+        assertDraftAccount(ctx, existing, account, 'cancel_outbound_draft', true);
         const draft = cancelOutboundDraft(draft_id);
         return jsonToolResult({ status: 'draft_cancelled', draft: summarizeOutboundDraft(draft) });
       } catch (err) {
@@ -282,13 +309,15 @@ export function registerDraftTools(server: McpServer, ctx: McpToolContext): void
         .boolean()
         .optional()
         .describe('Admin-only: send immediately even during quiet hours'),
+      account: ctx.accountParam,
     },
-    async ({ draft_id, confirm, text, caption, force_now }) => {
+    async ({ draft_id, confirm, text, caption, force_now, account }) => {
       try {
         if (force_now === true && !ctx.authScopes.includes('admin')) {
           throw new Error('force_now requires the admin scope.');
         }
         const draft = resolveExistingDraft(draft_id);
+        assertDraftAccount(ctx, draft, account, 'send_outbound_draft', true);
         if (text !== undefined && caption !== undefined) {
           throw new Error('Pass only one of text (text drafts) or caption (media drafts).');
         }

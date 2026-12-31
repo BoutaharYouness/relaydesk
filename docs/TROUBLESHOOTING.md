@@ -20,7 +20,7 @@ The previous version also logged the related `fetchProps` failure (`unexpected e
 
 **Fix**
 
-Use Baileys **7.3.0 or newer** (at least 7.2.2; earlier 7.1.1–7.2.1 have a critical security advisory). The current lockfile pins `@whiskeysockets/baileys` `^7.3.0`.
+Use Baileys **7.3.1 or newer** (at least 7.2.2; earlier 7.1.1–7.2.1 have a critical security advisory). The current lockfile pins `@whiskeysockets/baileys` `^7.3.1`.
 
 ```bash
 cd /opt/relaydesk

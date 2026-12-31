@@ -3,13 +3,18 @@ import type express from 'express';
 import {
   ALL_SCOPES,
   OPEN_AUTH,
+  getApiKeysConfigError,
   getConfiguredApiKeys,
   hasScope,
   type ApiScope,
   type AuthContext,
 } from '../api-keys.js';
 import { isCrmAuthRequired } from './crm-credentials.js';
-import { isValidCrmSessionCookie } from './session.js';
+import {
+  CRM_SESSION_COOKIE,
+  getCookie,
+  isValidCrmSessionCookie,
+} from './session.js';
 
 function safeCompare(a: string, b: string): boolean {
   const bufA = Buffer.from(a, 'utf8');
@@ -65,13 +70,21 @@ export function resolveRequestAuth(
   if (legacy && !keys.some((key) => key.token === legacy)) {
     keys.push({ label: 'api-key', token: legacy, scopes: [...ALL_SCOPES], source: 'legacy' });
   }
-  if (keys.length === 0) return OPEN_AUTH;
+  if (keys.length === 0) {
+    // A non-blank but malformed API_KEYS value must fail closed, never open.
+    return getApiKeysConfigError() ? null : OPEN_AUTH;
+  }
 
   const presented = extractPresentedToken(req);
   if (!presented) return null;
   for (const key of keys) {
     if (safeCompare(presented, key.token)) {
-      return { label: key.label, scopes: key.scopes, source: key.source };
+      return {
+        label: key.label,
+        scopes: key.scopes,
+        source: key.source,
+        identity: crypto.createHash('sha256').update(key.token, 'utf8').digest('hex'),
+      };
     }
   }
   return null;
@@ -111,9 +124,17 @@ export function createScopedAuthMiddleware(): express.RequestHandler {
   };
 }
 
-/** Session ownership: a context is the same only when label and source match. */
+/**
+ * Session ownership: label and source must match, and when both carry a
+ * credential identity (token hash) it must match too so rotating a key with
+ * the same label cannot take over an existing MCP session.
+ */
 export function isSameAuthContext(a: AuthContext, b: AuthContext): boolean {
-  return a.label === b.label && a.source === b.source;
+  if (a.label !== b.label || a.source !== b.source) return false;
+  if (a.identity !== undefined && b.identity !== undefined && a.identity !== b.identity) {
+    return false;
+  }
+  return true;
 }
 
 function requiredScopeForMethod(req: express.Request): ApiScope {
@@ -134,7 +155,13 @@ export function resolveCrmAuth(
   minScope?: ApiScope
 ): AuthContext | null {
   if (isValidCrmSessionCookie(req)) {
-    return { label: 'crm-session', scopes: [...ALL_SCOPES], source: 'session' };
+    const sessionToken = getCookie(req, CRM_SESSION_COOKIE) || '';
+    return {
+      label: 'crm-session',
+      scopes: [...ALL_SCOPES],
+      source: 'session',
+      identity: crypto.createHash('sha256').update(sessionToken, 'utf8').digest('hex'),
+    };
   }
   const auth = resolveRequestAuth(req, apiKey);
   // A stored CRM password may require browser auth even when no API key is

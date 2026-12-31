@@ -15,6 +15,8 @@ export function getDatabase(): Database.Database {
     dbInstance = new Database(paths.dbPath);
     dbInstance.pragma('journal_mode = WAL');
     dbInstance.pragma('synchronous = NORMAL');
+    dbInstance.pragma('busy_timeout = 5000');
+    dbInstance.pragma('foreign_keys = ON');
     activeDbPath = paths.dbPath;
     initSchema(dbInstance, paths.authDir);
   }

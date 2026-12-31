@@ -44,7 +44,8 @@ npm run smoke -- --base-url http://127.0.0.1:8080
 
 `--confirm` is required. Before replacing an existing database, the script
 saves it as `<name>.pre-restore-<timestamp>.db`. The backup is integrity-checked
-before restore; a corrupt backup is refused.
+before restore; a corrupt backup is refused, and restoring a file onto itself
+(`backupPath === target`) is rejected.
 
 The same workflow is exercised in CI by `tests/backup-restore.test.ts`, which
 creates a database, backs it up, restores the backup into a new DB and verifies

@@ -121,6 +121,29 @@ describe('automation rules engine', () => {
     assert.throws(() => normalizeAutomationConditions({ bogus: true }), /Unknown condition/);
     assert.throws(() => normalizeAutomationConditions({ text_matches: '[' }), /regular expression/);
     assert.throws(
+      () => normalizeAutomationConditions({ text_matches: '(a+)+$' }),
+      /nested quantifiers/
+    );
+    assert.throws(
+      () => normalizeAutomationConditions({ text_matches: '((a*))+$' }),
+      /nested quantifiers/
+    );
+    assert.throws(
+      () => normalizeAutomationConditions({ text_matches: '(a+){2,}' }),
+      /nested quantifiers/
+    );
+    assert.throws(
+      () => normalizeAutomationConditions({ text_matches: '(a)\\1' }),
+      /backreferences/
+    );
+    assert.throws(
+      () => normalizeAutomationConditions({ text_matches: 'a{1,5000}' }),
+      /repetition counts above 1000/
+    );
+    assert.deepEqual(normalizeAutomationConditions({ text_matches: '^(hello|hi+)\\s+world\\d{0,3}$' }), {
+      text_matches: '^(hello|hi+)\\s+world\\d{0,3}$',
+    });
+    assert.throws(
       () => normalizeAutomationConditions({ text_contains: [] }),
       /text_contains/
     );

@@ -18,9 +18,21 @@ export interface Mp3ConversionResult {
  */
 export async function convertAudioToMp3(
   sourcePath: string,
-  messageId: string
+  _messageId?: string
 ): Promise<Mp3ConversionResult> {
-  const targetPath = path.join(path.dirname(sourcePath), `${messageId}.mp3`);
+  // Derive the cache path from the already-sanitized, account-scoped source
+  // file name instead of the raw message id (which may contain path
+  // separators or collide across accounts).
+  const parsed = path.parse(sourcePath);
+  const targetPath = path.join(parsed.dir, `${parsed.name}.mp3`);
+  if (path.resolve(targetPath) === path.resolve(sourcePath)) {
+    try {
+      const size = fs.statSync(sourcePath).size;
+      if (size > 0) return { success: true, filePath: sourcePath, fileSize: size };
+    } catch {
+      // Fall through to the conversion error path.
+    }
+  }
 
   try {
     if (fs.existsSync(targetPath)) {

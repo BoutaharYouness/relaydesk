@@ -346,7 +346,11 @@ export async function downloadAndSaveMedia(messageId: string, accountIdentifier?
       : '';
     const mediaUrl = `${getPublicUrl()}/media/${encodeURIComponent(messageId)}${accountQuery}`;
 
-    for (const existingPath of [targetPath, legacyPath]) {
+    // Legacy unprefixed cache files predate multi-account support and therefore
+    // belong to the default account only.
+    const existingPaths =
+      row.account_id === 'default' ? [targetPath, legacyPath] : [targetPath];
+    for (const existingPath of existingPaths) {
       if (!fs.existsSync(existingPath)) continue;
       const stats = fs.statSync(existingPath);
       return {
@@ -498,10 +502,12 @@ export function reparseStoredMessages(accountId?: string): number {
   return updated;
 }
 
-function stopAccountRuntime(accountId: string, markStopped: boolean = true): void {
+function stopAccountRuntime(accountId: string, _markStopped: boolean = true): void {
   const rt = runtimes.get(accountId);
   if (!rt) return;
-  if (markStopped) rt.stopped = true;
+  // Always mark the old runtime stopped so its stale timers/event handlers
+  // can never reconnect or tear down the replacement runtime.
+  rt.stopped = true;
   if (rt.reconnectTimer) {
     clearTimeout(rt.reconnectTimer);
     rt.reconnectTimer = null;
@@ -568,6 +574,11 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
   }
   const { state, saveCreds } = authState;
   const { version, isLatest } = await fetchLatestBaileysVersion();
+  // A concurrent init may have replaced this runtime while we were loading
+  // auth state or fetching the Baileys version; abort before creating a socket.
+  if (runtimes.get(accountId) !== rt || rt.stopped) {
+    return null;
+  }
   logger.info(`[whatsapp:${accountId}] Using Baileys v${version.join('.')} (latest: ${isLatest})`);
 
   const sock = makeWASocket({
@@ -597,7 +608,7 @@ export async function initWhatsAppAccount(accountId: string): Promise<WASocket |
   sock.ev.on('creds.update', saveCreds);
 
   sock.ev.on('connection.update', async (update) => {
-    noteConnectionEvent();
+    noteConnectionEvent(Date.now(), accountId);
     if (rt.stopped) return;
     const { connection, lastDisconnect, qr } = update;
 
@@ -881,9 +892,32 @@ export async function removeWhatsAppAccount(
   if (accountId === 'default') {
     throw new Error('Cannot delete the primary default WhatsApp account.');
   }
+  const existing = getWhatsAppAccount(accountId);
   stopAccountRuntime(accountId, true);
   runtimes.delete(accountId);
   const deleted = deleteAccountRecord(accountId);
+  if (deleted) {
+    const { mediaDir } = resolvePaths();
+    const accountSafe = String(accountId).replace(/[^a-zA-Z0-9._-]/g, '_');
+    try {
+      if (existing?.auth_dir && fs.existsSync(existing.auth_dir)) {
+        fs.rmSync(existing.auth_dir, { recursive: true, force: true });
+      }
+    } catch (err) {
+      logger.warn({ err, accountId }, '[whatsapp] Could not remove account auth directory');
+    }
+    try {
+      if (fs.existsSync(mediaDir)) {
+        for (const entry of fs.readdirSync(mediaDir)) {
+          if (entry.startsWith(`${accountSafe}__`)) {
+            fs.rmSync(path.join(mediaDir, entry), { force: true });
+          }
+        }
+      }
+    } catch (err) {
+      logger.warn({ err, accountId }, '[whatsapp] Could not remove account media cache files');
+    }
+  }
   emitAccountUpdatedEvent({
     accountId,
     label: accountId,
@@ -897,6 +931,38 @@ export async function removeWhatsAppAccount(
     lastConnectedTime: null,
   });
   return { deleted, accountId };
+}
+
+/**
+ * Persist an already-transmitted outbound message best-effort. A local
+ * database/event failure must never bubble up after the WhatsApp send
+ * succeeded, otherwise callers would queue/retry a duplicate transmission.
+ */
+function persistOutgoingMessage(
+  message: ChatMessage,
+  accountId: string,
+  messageId: string
+): void {
+  try {
+    saveMessage(message);
+  } catch (err) {
+    logger.error({ err, accountId, messageId }, '[whatsapp] Failed to save sent message');
+  }
+  try {
+    emitLiveMessageEvent(message);
+  } catch (err) {
+    logger.warn({ err, accountId, messageId }, '[whatsapp] Failed to emit live message event');
+  }
+  try {
+    notifyNewMessageForProfiling(message);
+  } catch (err) {
+    logger.warn({ err, accountId, messageId }, '[whatsapp] Failed to profile sent message');
+  }
+  try {
+    recordMessageDeliveryState(accountId, messageId, 'sent');
+  } catch (err) {
+    logger.warn({ err, accountId, messageId }, '[whatsapp] Failed to record delivery state');
+  }
 }
 
 export async function sendWhatsAppMessage(
@@ -957,10 +1023,7 @@ export async function sendWhatsAppMessage(
     raw_json: JSON.stringify(result),
   };
 
-  saveMessage(outgoingMessage);
-  emitLiveMessageEvent(outgoingMessage);
-  notifyNewMessageForProfiling(outgoingMessage);
-  recordMessageDeliveryState(accountId, messageId, 'sent');
+  persistOutgoingMessage(outgoingMessage, accountId, messageId);
 
   return {
     success: true,
@@ -1068,10 +1131,7 @@ export async function sendWhatsAppMedia(
     raw_json: result ? JSON.stringify(result) : null,
   };
 
-  saveMessage(outgoingMessage);
-  emitLiveMessageEvent(outgoingMessage);
-  notifyNewMessageForProfiling(outgoingMessage);
-  recordMessageDeliveryState(accountId, messageId, 'sent');
+  persistOutgoingMessage(outgoingMessage, accountId, messageId);
 
   return {
     success: true,

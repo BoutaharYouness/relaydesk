@@ -135,6 +135,6 @@ flowchart TB
 
 ## Deployment Topology
 
-- **Single container (recommended)**: `docker compose up -d --build` mounts `./data:/data`, runs as non-root `node` user with `no-new-privileges`, drops Linux capabilities (`cap_drop: ALL`), and exposes port `8080` behind a reverse proxy or tunnel (TLS termination recommended).
+- **Single container (recommended)**: `docker compose up -d --build` mounts the Docker-managed named volume `relaydesk_data` at `/data`, runs as non-root `node` user with `no-new-privileges`, drops Linux capabilities (`cap_drop: ALL`), and exposes port `8080` behind a reverse proxy or tunnel (TLS termination recommended).
 - **Node.js host / systemd**: `npm ci && npm run build && npm start` or `relaydesk start`.
 - **Demo mode**: `DEMO_MODE=true` forces read-only REST, read-scope MCP, skips WhatsApp sockets and background writers, and seeds synthetic data into an isolated storage directory.

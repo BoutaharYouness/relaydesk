@@ -77,6 +77,123 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Reject common catastrophic-backtracking regex shapes before a rule can be
+ * evaluated against untrusted WhatsApp message text on the main thread:
+ * backreferences, huge bounded repetitions and nested unbounded quantifiers
+ * such as `(a+)+` or `(.*)*`.
+ */
+function assertSafeAutomationRegex(pattern: string): void {
+  if (/\\[1-9]|\\k</.test(pattern)) {
+    throw new Error('condition text_matches backreferences are not allowed.');
+  }
+  const groupStack: Array<{ hasUnbounded: boolean }> = [];
+  let i = 0;
+  const markUnbounded = () => {
+    const top = groupStack[groupStack.length - 1];
+    if (top) top.hasUnbounded = true;
+  };
+  while (i < pattern.length) {
+    const ch = pattern[i];
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === '[') {
+      i += 1;
+      while (i < pattern.length && pattern[i] !== ']') {
+        if (pattern[i] === '\\') i += 1;
+        i += 1;
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === '(') {
+      groupStack.push({ hasUnbounded: false });
+      // Skip non-capturing / lookaround prefixes so their chars are not parsed
+      // as atoms. Inner groups still push their own frames normally.
+      if (pattern[i + 1] === '?') {
+        if (pattern[i + 2] === ':') i += 2;
+        else if (pattern[i + 2] === '<' && pattern[i + 3] !== '=' && pattern[i + 3] !== '!') {
+          const end = pattern.indexOf('>', i + 3);
+          if (end > 0) i = end;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      const frame = groupStack.pop() || { hasUnbounded: false };
+      i += 1;
+      const next = pattern[i];
+      if (next === '*' || next === '+') {
+        if (frame.hasUnbounded) {
+          throw new Error(
+            'condition text_matches contains nested quantifiers that could freeze the server; simplify the expression.'
+          );
+        }
+        markUnbounded();
+        i += 1;
+        if (pattern[i] === '?') i += 1;
+      } else if (next === '{') {
+        const end = pattern.indexOf('}', i);
+        if (end > i) {
+          const body = pattern.slice(i + 1, end);
+          const m = /^(\d*)(?:,(\d*))?$/.exec(body);
+          if (m) {
+            const min = Number(m[1] || 0);
+            const hasComma = body.includes(',');
+            const max = hasComma ? (m[2] === '' ? Infinity : Number(m[2])) : min;
+            if (max === Infinity && frame.hasUnbounded) {
+              throw new Error(
+                'condition text_matches contains nested quantifiers that could freeze the server; simplify the expression.'
+              );
+            }
+            if (min > 1000 || (Number.isFinite(max) && max > 1000)) {
+              throw new Error('condition text_matches repetition counts above 1000 are not allowed.');
+            }
+            if (max === Infinity) {
+              markUnbounded();
+            }
+          }
+          i = end + 1;
+          if (pattern[i] === '?') i += 1;
+        }
+      }
+      // An unbounded quantifier nested anywhere inside this group counts as
+      // present in the enclosing group too.
+      if (frame.hasUnbounded) markUnbounded();
+      continue;
+    }
+    if (ch === '*' || ch === '+') {
+      markUnbounded();
+      i += 1;
+      if (pattern[i] === '?') i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      const end = pattern.indexOf('}', i);
+      if (end > i) {
+        const body = pattern.slice(i + 1, end);
+        const m = /^(\d*)(?:,(\d*))?$/.exec(body);
+        if (m) {
+          const min = Number(m[1] || 0);
+          const hasComma = body.includes(',');
+          const max = hasComma ? (m[2] === '' ? Infinity : Number(m[2])) : min;
+          if (min > 1000 || max > 1000) {
+            throw new Error('condition text_matches repetition counts above 1000 are not allowed.');
+          }
+          if (max === Infinity) markUnbounded();
+          i = end + 1;
+          if (pattern[i] === '?') i += 1;
+          continue;
+        }
+      }
+    }
+    i += 1;
+  }
+}
+
 export function normalizeAutomationConditions(raw: unknown): AutomationConditions {
   if (raw === undefined || raw === null) return {};
   if (!isPlainObject(raw)) throw new Error('conditions must be an object.');
@@ -110,6 +227,7 @@ export function normalizeAutomationConditions(raw: unknown): AutomationCondition
             `condition text_matches is not a valid regular expression: ${err instanceof Error ? err.message : String(err)}`
           );
         }
+        assertSafeAutomationRegex(value);
         output.text_matches = value;
         break;
       }
@@ -619,42 +737,56 @@ export function processAutomationEvent(
     }
 
     const eventKey = `${event.account_id ?? ''}:${event.type}:${String(event.data.message_id ?? event.id)}`;
-    const existing = db
-      .prepare('SELECT id FROM automation_runs WHERE rule_id = ? AND event_key = ?')
-      .get(rule.id, eventKey) as { id: number } | undefined;
-    if (existing) {
-      results.push({
-        rule_id: rule.id,
-        rule_name: rule.name,
-        matched: true,
-        skipped: 'already_processed',
-        run_id: existing.id,
-      });
-      continue;
-    }
-
-    const applied = rule.actions.map((action) =>
-      applyAutomationAction(action, event, rule, now)
-    );
-    let runId: number;
+    // Claim the dedupe key and apply actions inside one transaction so a
+    // duplicate event can never apply actions twice, and a failed insert can
+    // never leave side effects behind.
+    let outcome:
+      | { skipped: true; existingId: number }
+      | { skipped: false; runId: number; applied: AppliedAction[] }
+      | { error: unknown };
     try {
-      const insert = db
-        .prepare(
-          `INSERT INTO automation_runs
-            (rule_id, event_key, account_id, chat_jid, matched_at, actions_applied)
-           VALUES (?, ?, ?, ?, ?, ?)`
-        )
-        .run(
-          rule.id,
-          eventKey,
-          event.account_id ?? null,
-          event.chat_jid ?? null,
-          now,
-          JSON.stringify(applied)
+      outcome = db.transaction(() => {
+        const existing = db
+          .prepare('SELECT id FROM automation_runs WHERE rule_id = ? AND event_key = ?')
+          .get(rule.id, eventKey) as { id: number } | undefined;
+        if (existing) return { skipped: true as const, existingId: existing.id };
+        const insert = db
+          .prepare(
+            `INSERT INTO automation_runs
+              (rule_id, event_key, account_id, chat_jid, matched_at, actions_applied)
+             VALUES (?, ?, ?, ?, ?, ?)`
+          )
+          .run(
+            rule.id,
+            eventKey,
+            event.account_id ?? null,
+            event.chat_jid ?? null,
+            now,
+            '[]'
+          );
+        const runId = Number(insert.lastInsertRowid);
+        const applied = rule.actions.map((action) =>
+          applyAutomationAction(action, event, rule, now)
         );
-      runId = Number(insert.lastInsertRowid);
+        db.prepare('UPDATE automation_runs SET actions_applied = ? WHERE id = ?').run(
+          JSON.stringify(applied),
+          runId
+        );
+        db.prepare(
+          `UPDATE automation_rules
+           SET trigger_count = trigger_count + 1, last_triggered_at = ?, updated_at = ?
+           WHERE id = ?`
+        ).run(now, now, rule.id);
+        return { skipped: false as const, runId, applied };
+      })();
     } catch (err) {
-      logger.warn({ err, rule_id: rule.id, event_key: eventKey }, '[automation] Could not record run');
+      outcome = { error: err };
+    }
+    if ('error' in outcome) {
+      logger.warn(
+        { err: outcome.error, rule_id: rule.id, event_key: eventKey },
+        '[automation] Could not record run'
+      );
       results.push({
         rule_id: rule.id,
         rule_name: rule.name,
@@ -663,11 +795,17 @@ export function processAutomationEvent(
       });
       continue;
     }
-    db.prepare(
-      `UPDATE automation_rules
-       SET trigger_count = trigger_count + 1, last_triggered_at = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(now, now, rule.id);
+    if (outcome.skipped) {
+      results.push({
+        rule_id: rule.id,
+        rule_name: rule.name,
+        matched: true,
+        skipped: 'already_processed',
+        run_id: outcome.existingId,
+      });
+      continue;
+    }
+    const applied = outcome.applied;
 
     emitAppEvent('automation.triggered', {
       account_id: event.account_id,
@@ -685,7 +823,7 @@ export function processAutomationEvent(
       rule_id: rule.id,
       rule_name: rule.name,
       matched: true,
-      run_id: runId,
+      run_id: outcome.runId,
       actions: applied,
     });
   }

@@ -69,8 +69,16 @@ function writeStoredCredential(credential: StoredCredential): void {
   ).run(META_KEY, JSON.stringify(credential));
 }
 
-function hashPassword(password: string, saltHex: string): Buffer {
-  return crypto.scryptSync(password, Buffer.from(saltHex, 'hex'), SCRYPT_KEYLEN, SCRYPT_OPTIONS);
+function hashPassword(password: string, saltHex: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(
+      password,
+      Buffer.from(saltHex, 'hex'),
+      SCRYPT_KEYLEN,
+      SCRYPT_OPTIONS,
+      (err, derivedKey) => (err ? reject(err) : resolve(derivedKey))
+    );
+  });
 }
 
 /** Whether a browser Auth Wall should be shown. */
@@ -88,6 +96,11 @@ export function isCrmSetupRequired(): boolean {
   return !isCrmAuthRequired();
 }
 
+/** Whether a browser password credential (env-managed or stored) exists. */
+export function hasBrowserPasswordCredential(): boolean {
+  return Boolean(getEnvCredential() || readStoredCredential());
+}
+
 /**
  * Secret material used to sign/verify browser session cookies. It is never
  * displayed or written to cookies; changing the password rotates it.
@@ -100,7 +113,7 @@ export function getCrmSessionSecret(): string {
 }
 
 /** Verify a candidate password against env credentials or the stored scrypt hash. */
-export function verifyCrmPassword(candidate: string): boolean {
+export async function verifyCrmPassword(candidate: string): Promise<boolean> {
   if (!candidate) return false;
   const envCredential = getEnvCredential();
   if (envCredential) return constantTimeStringEqual(candidate, envCredential);
@@ -108,7 +121,7 @@ export function verifyCrmPassword(candidate: string): boolean {
   if (!stored) return false;
   try {
     const expected = Buffer.from(stored.hash, 'hex');
-    const actual = hashPassword(candidate, stored.salt);
+    const actual = await hashPassword(candidate, stored.salt);
     return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
   } catch {
     return false;
@@ -119,7 +132,7 @@ export function verifyCrmPassword(candidate: string): boolean {
  * First-run password creation. Only available while no env credential and no
  * stored password exist; once set, subsequent calls are rejected.
  */
-export function setCrmPassword(password: string): SetCrmPasswordResult {
+export async function setCrmPassword(password: string): Promise<SetCrmPasswordResult> {
   if (isCrmAuthRequired()) {
     return { ok: false, error: 'A workspace password is already configured. Sign in instead.' };
   }
@@ -130,7 +143,7 @@ export function setCrmPassword(password: string): SetCrmPasswordResult {
     return { ok: false, error: 'Password must be at most ' + CRM_PASSWORD_MAX_LENGTH + ' characters.' };
   }
   const salt = crypto.randomBytes(16).toString('hex');
-  const hash = hashPassword(password, salt).toString('hex');
+  const hash = (await hashPassword(password, salt)).toString('hex');
   writeStoredCredential({ v: 1, salt, hash, createdAt: Date.now() });
   return { ok: true };
 }

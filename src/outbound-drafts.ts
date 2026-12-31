@@ -239,11 +239,21 @@ function expireDrafts(now: number): void {
 }
 
 export function getOutboundDraft(id: string, now: number = Date.now()): OutboundDraft | null {
-  expireDrafts(now);
   const row = getDatabase().prepare('SELECT * FROM outbound_drafts WHERE id = ?').get(id) as
     | OutboundDraftRow
     | undefined;
-  return row ? toDraft(row) : null;
+  if (!row) return null;
+  // Reads stay side-effect free so read-scoped API keys never mutate state;
+  // an expired pending/approved draft is reported as "expired" and the write
+  // paths (claim/approve/update) enforce the same expiry check.
+  if (
+    (row.status === 'pending' || row.status === 'approved') &&
+    row.expires_at !== null &&
+    row.expires_at <= now
+  ) {
+    return toDraft({ ...row, status: 'expired' });
+  }
+  return toDraft(row);
 }
 
 export interface ListOutboundDraftsOptions {
@@ -255,7 +265,6 @@ export interface ListOutboundDraftsOptions {
 
 export function listOutboundDrafts(options: ListOutboundDraftsOptions = {}): OutboundDraft[] {
   const now = options.now ?? Date.now();
-  expireDrafts(now);
   const limit = Math.max(1, Math.min(options.limit ?? 50, 200));
   const clauses: string[] = [];
   const params: Array<string | number> = [];
@@ -264,14 +273,24 @@ export function listOutboundDrafts(options: ListOutboundDraftsOptions = {}): Out
     params.push(options.accountId);
   }
   if (options.status && options.status !== 'all') {
-    clauses.push('status = ?');
+    clauses.push('effective_status = ?');
     params.push(options.status);
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = getDatabase()
-    .prepare(`SELECT * FROM outbound_drafts ${where} ORDER BY created_at DESC, id DESC LIMIT ?`)
-    .all(...params, limit) as OutboundDraftRow[];
-  return rows.map(toDraft);
+    .prepare(
+      `SELECT * FROM (
+         SELECT *, CASE
+           WHEN status IN ('pending', 'approved') AND expires_at IS NOT NULL AND expires_at <= ?
+             THEN 'expired'
+           ELSE status
+         END AS effective_status
+         FROM outbound_drafts
+       ) ${where}
+       ORDER BY created_at DESC, id DESC LIMIT ?`
+    )
+    .all(now, ...params, limit) as Array<OutboundDraftRow & { effective_status: OutboundDraftStatus }>;
+  return rows.map((row) => toDraft({ ...row, status: row.effective_status }));
 }
 
 export function countOutboundDrafts(
@@ -279,11 +298,10 @@ export function countOutboundDrafts(
   accountId?: string,
   now: number = Date.now()
 ): number {
-  expireDrafts(now);
   const clauses: string[] = [];
-  const params: string[] = [];
+  const params: Array<string | number> = [now];
   if (status !== 'all') {
-    clauses.push('status = ?');
+    clauses.push('effective_status = ?');
     params.push(status);
   }
   if (accountId && accountId !== 'all') {
@@ -292,7 +310,16 @@ export function countOutboundDrafts(
   }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const row = getDatabase()
-    .prepare(`SELECT COUNT(*) AS count FROM outbound_drafts ${where}`)
+    .prepare(
+      `SELECT COUNT(*) AS count FROM (
+         SELECT *, CASE
+           WHEN status IN ('pending', 'approved') AND expires_at IS NOT NULL AND expires_at <= ?
+             THEN 'expired'
+           ELSE status
+         END AS effective_status
+         FROM outbound_drafts
+       ) ${where}`
+    )
     .get(...params) as { count: number };
   return row.count;
 }
@@ -300,11 +327,15 @@ export function countOutboundDrafts(
 export function updateOutboundDraft(
   id: string,
   patch: UpdateOutboundDraftInput,
-  now: number = Date.now()
+  now: number = Date.now(),
+  options: { allowApproved?: boolean } = {}
 ): OutboundDraft {
   const current = getOutboundDraft(id, now);
   if (!current) throw new Error(`Draft "${id}" was not found.`);
-  if (!EDITABLE_STATUSES.includes(current.status)) {
+  const editableStatuses: OutboundDraftStatus[] = options.allowApproved
+    ? [...EDITABLE_STATUSES, 'approved']
+    : EDITABLE_STATUSES;
+  if (!editableStatuses.includes(current.status)) {
     throw new Error(`Draft "${id}" is ${current.status} and can no longer be edited.`);
   }
 
@@ -321,7 +352,9 @@ export function updateOutboundDraft(
     .prepare(
       `UPDATE outbound_drafts
        SET body = ?, final_body = ?, edited = ?, recipient = ?, recipient_jid = ?, updated_at = ?
-       WHERE id = ? AND status IN ('pending', 'failed')`
+       WHERE id = ? AND status IN (${
+         options.allowApproved ? "'pending', 'failed', 'approved'" : "'pending', 'failed'"
+       }) AND (expires_at IS NULL OR expires_at > ?)`
     )
     .run(
       current.kind === 'media' ? nextBodyText || null : nextBodyText,
@@ -330,7 +363,8 @@ export function updateOutboundDraft(
       nextRecipient,
       nextRecipientJid,
       now,
-      id
+      id,
+      now
     );
   if (Number(result.changes) === 0) {
     const latest = getOutboundDraft(id, now);
@@ -358,9 +392,10 @@ export function approveOutboundDraft(
     .prepare(
       `UPDATE outbound_drafts
        SET status = 'approved', approved_by = ?, approved_at = ?, updated_at = ?, error = NULL
-       WHERE id = ? AND status IN ('pending', 'failed')`
+       WHERE id = ? AND status IN ('pending', 'failed')
+         AND (expires_at IS NULL OR expires_at > ?)`
     )
-    .run(approvedBy, now, now, id);
+    .run(approvedBy, now, now, id, now);
   if (Number(result.changes) === 0) {
     const latest = getOutboundDraft(id, now);
     throw new Error(
@@ -386,9 +421,10 @@ export function claimOutboundDraftForSend(
     .prepare(
       `UPDATE outbound_drafts
        SET status = 'sending', updated_at = ?, error = NULL
-       WHERE id = ? AND status IN ('pending', 'approved', 'failed')`
+       WHERE id = ? AND status IN ('pending', 'approved', 'failed')
+         AND (expires_at IS NULL OR expires_at > ?)`
     )
-    .run(now, id);
+    .run(now, id, now);
   if (Number(result.changes) === 0) return null;
   return getOutboundDraft(id, now);
 }
@@ -425,13 +461,21 @@ export function rejectOutboundDraft(
   if (current.status === 'sending') {
     throw new Error(`Draft "${id}" is being sent right now and cannot be rejected.`);
   }
-  getDatabase()
+  if (current.status === 'rejected') return current;
+  if (current.status === 'cancelled' || current.status === 'expired') {
+    throw new Error(`Draft "${id}" is ${current.status} and cannot be rejected.`);
+  }
+  const result = getDatabase()
     .prepare(
       `UPDATE outbound_drafts
        SET status = 'rejected', approved_by = ?, updated_at = ?, error = ?
-       WHERE id = ? AND status NOT IN ('sent', 'sending')`
+       WHERE id = ? AND status IN ('pending', 'approved', 'failed')`
     )
     .run(rejectedBy, now, reason, id);
+  if (Number(result.changes) === 0) {
+    const latest = getOutboundDraft(id, now);
+    throw new Error(`Draft "${id}" is ${latest?.status || 'unavailable'} and cannot be rejected.`);
+  }
   cancelPendingOutboxForDraft(id, now);
   const draft = getOutboundDraft(id, now)!;
   notifyDraftUpdated(draft, 'rejected');
@@ -448,12 +492,23 @@ export function cancelOutboundDraft(id: string, now: number = Date.now()): Outbo
     throw new Error(`Draft "${id}" is being sent right now and cannot be cancelled.`);
   }
   if (current.status === 'cancelled') return current;
-  getDatabase()
+  if (current.status === 'expired') {
+    throw new Error(`Draft "${id}" is expired and cannot be cancelled.`);
+  }
+  if (current.status === 'rejected') {
+    throw new Error(`Draft "${id}" was rejected and cannot be cancelled.`);
+  }
+  const result = getDatabase()
     .prepare(
       `UPDATE outbound_drafts SET status = 'cancelled', updated_at = ?
-       WHERE id = ? AND status NOT IN ('sent', 'sending')`
+       WHERE id = ? AND status IN ('pending', 'approved', 'failed')`
     )
     .run(now, id);
+  if (Number(result.changes) === 0) {
+    const latest = getOutboundDraft(id, now);
+    if (latest?.status === 'cancelled') return latest;
+    throw new Error(`Draft "${id}" is ${latest?.status || 'unavailable'} and cannot be cancelled.`);
+  }
   cancelPendingOutboxForDraft(id, now);
   const draft = getOutboundDraft(id, now)!;
   notifyDraftUpdated(draft, 'cancelled');

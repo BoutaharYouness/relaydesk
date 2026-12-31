@@ -97,9 +97,12 @@ async function tick(): Promise<void> {
 export function startHealthAlertMonitor(): void {
   if (timer) return;
   if (getAlertWhatsAppTo().length === 0) {
-    logger.info('[health-alerts] ALERT_WHATSAPP_TO is not set; WhatsApp health alerts are disabled.');
-    return;
+    logger.info(
+      '[health-alerts] ALERT_WHATSAPP_TO is not set; WhatsApp health alerts are disabled (will re-check on each tick).'
+    );
   }
+  // Always start the monitor so setting ALERT_WHATSAPP_TO after startup (or a
+  // config reload) does not leave alerting permanently disabled.
   timer = setInterval(() => void tick(), getAlertCheckIntervalMs());
   timer.unref?.();
   void tick();

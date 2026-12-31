@@ -135,9 +135,43 @@ export function updateAccountRecord(
   return getWhatsAppAccount(id);
 }
 
+/**
+ * Delete a secondary account and all data scoped to it in one transaction.
+ * The primary `default` account cannot be deleted. Callers are responsible for
+ * removing the on-disk auth directory and media cache files.
+ */
 export function deleteAccountRecord(id: string): boolean {
   if (id === 'default') return false;
   const db = getDatabase();
-  const res = db.prepare('DELETE FROM whatsapp_accounts WHERE id = ?').run(id);
-  return res.changes > 0;
+  const accountScopedTables = [
+    'messages',
+    'chats',
+    'contact_profiles',
+    'conversation_memories',
+    'chat_workflow',
+    'outbound_audit',
+    'outbound_optouts',
+    'message_delivery',
+    'outbound_drafts',
+    'draft_edits',
+    'outbound_outbox',
+    'reminders',
+    'chat_tasks',
+    'semantic_embeddings',
+    'automation_runs',
+    'automation_rules',
+  ];
+  let deleted = false;
+  db.transaction(() => {
+    const existing = db
+      .prepare('SELECT id FROM whatsapp_accounts WHERE id = ?')
+      .get(id) as { id: string } | undefined;
+    if (!existing) return;
+    for (const table of accountScopedTables) {
+      db.prepare(`DELETE FROM ${table} WHERE account_id = ?`).run(id);
+    }
+    db.prepare('DELETE FROM whatsapp_accounts WHERE id = ?').run(id);
+    deleted = true;
+  })();
+  return deleted;
 }

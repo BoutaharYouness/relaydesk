@@ -20,11 +20,13 @@ import {
   getStaticSiteDir,
   getTrustProxy,
   isDemoMode,
+  isLocalBindHost,
   isLocalPublicUrl,
   resolvePaths,
 } from './config.js';
 import {
   OPEN_AUTH,
+  getApiKeysConfigError,
   getConfiguredApiKeys,
   type AuthContext,
 } from './api-keys.js';
@@ -40,6 +42,7 @@ import {
 import { isCrmAuthRequired } from './middleware/crm-credentials.js';
 import { createRateLimiter } from './middleware/rate-limit.js';
 import { maskSessionId, redactUrl } from './middleware/redact.js';
+import { sameOriginMutationMiddleware } from './middleware/same-origin.js';
 import { securityHeadersMiddleware } from './middleware/security-headers.js';
 import { registerAccountRoutes, type AccountRouteOptions } from './routes/accounts.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -68,6 +71,8 @@ interface ActiveSSESession {
   transport: SSEServerTransport;
   server: ReturnType<typeof createWhatsAppMcpServer>;
   auth: AuthContext;
+  lastActivityAt: number;
+  res: express.Response;
 }
 
 /** Content hash appended to non-fingerprinted CRM assets so a deploy busts browser/CDN caches. */
@@ -107,6 +112,26 @@ class SessionAuthMismatchError extends Error {
     super('This MCP session was opened with a different API key.');
     this.name = 'SessionAuthMismatchError';
   }
+}
+
+class UnknownSessionError extends Error {
+  constructor() {
+    super('MCP session not found or expired. Initialize a new session.');
+    this.name = 'UnknownSessionError';
+  }
+}
+
+class SessionCapacityError extends Error {
+  constructor(limit: number) {
+    super(`Too many active MCP sessions (limit ${limit}). Try again later.`);
+    this.name = 'SessionCapacityError';
+  }
+}
+
+function getBoundedEnvInt(name: string, fallback: number, min: number, max: number): number {
+  const raw = Number.parseInt(process.env[name] || '', 10);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, raw));
 }
 
 function authFromResponse(res: express.Response): AuthContext {
@@ -155,6 +180,10 @@ export interface CreateServerAppOptions {
 }
 
 export function createServerApp(options: CreateServerAppOptions = {}): express.Express {
+  const apiKeysError = getApiKeysConfigError();
+  if (apiKeysError) {
+    throw new Error(apiKeysError);
+  }
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', getTrustProxy());
@@ -164,10 +193,13 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   const canSeeDetailedHealth = (req: express.Request): boolean =>
     !isCrmAuthRequired() || resolveCrmAuth(req, apiKey, 'read') !== null;
 
-  if (!isCrmAuthRequired() && !isLocalPublicUrl()) {
+  if (!isCrmAuthRequired() && (!isLocalPublicUrl() || !isLocalBindHost())) {
     logger.warn(
-      { public_url: getPublicUrl() },
-      '[auth] SECURITY WARNING: PUBLIC_URL is not localhost but neither CRM_PASSWORD nor API_KEY is set. The browser CRM, API, and media are unprotected.'
+      {
+        host: getHost(),
+        public_url: getPublicUrl(),
+      },
+      '[auth] SECURITY WARNING: RelayDesk is reachable beyond localhost but no authentication is configured (set CRM_PASSWORD, API_KEY, or API_KEYS). The browser CRM, API, and media are unprotected.'
     );
   }
   if (
@@ -220,22 +252,37 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   });
 
   const rateLimitRpm = getRateLimitRpm();
-  if (rateLimitRpm > 0) {
+  const rateLimiter = rateLimitRpm > 0 ? createRateLimiter({ rpm: rateLimitRpm }) : null;
+  if (rateLimiter) {
     app.use(
       ['/api', '/mcp', '/sse', '/messages', '/qr', '/media'],
-      createRateLimiter({ rpm: rateLimitRpm })
+      rateLimiter
     );
   }
 
   const sseSessions = new Map<string, ActiveSSESession>();
   const streamableSessions = new Map<string, ActiveStreamableSession>();
   const streamableSessionTtlMs = getMcpSessionTtlMs();
+  const maxStreamableSessions = getBoundedEnvInt('MCP_MAX_SESSIONS', 200, 1, 5000);
+  const maxSseSessions = getBoundedEnvInt('MCP_MAX_SSE_SESSIONS', 100, 1, 2000);
   const sessionSweepTimer = setInterval(
     () => {
       try {
         sweepIdleSessions(streamableSessions, streamableSessionTtlMs, (session) =>
           session.transport.close()
         );
+        sweepIdleSessions(sseSessions, streamableSessionTtlMs, (session) => {
+          try {
+            session.res.end();
+          } catch {
+            // Already closed.
+          }
+          try {
+            void session.transport.close();
+          } catch {
+            // Best-effort close.
+          }
+        });
       } catch (err) {
         logger.error({ err }, '[mcp-http] Idle session sweep failed');
       }
@@ -250,13 +297,23 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   ): Promise<ActiveStreamableSession> => {
     const sessionId =
       (req.headers['mcp-session-id'] as string) || (req.query.sessionId as string);
-    if (sessionId && streamableSessions.has(sessionId)) {
-      const existing = streamableSessions.get(sessionId)!;
-      if (!isSameAuthContext(existing.auth, auth)) {
-        throw new SessionAuthMismatchError();
+    if (sessionId) {
+      if (streamableSessions.has(sessionId)) {
+        const existing = streamableSessions.get(sessionId)!;
+        if (!isSameAuthContext(existing.auth, auth)) {
+          throw new SessionAuthMismatchError();
+        }
+        existing.lastActivityAt = Date.now();
+        return existing;
       }
-      existing.lastActivityAt = Date.now();
-      return existing;
+      throw new UnknownSessionError();
+    }
+
+    if (streamableSessions.size + sseSessions.size >= maxStreamableSessions + maxSseSessions) {
+      throw new SessionCapacityError(maxStreamableSessions + maxSseSessions);
+    }
+    if (streamableSessions.size >= maxStreamableSessions) {
+      throw new SessionCapacityError(maxStreamableSessions);
     }
 
     const transport = new StreamableHTTPServerTransport({
@@ -277,10 +334,11 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
 
   const handleStreamable = async (req: express.Request, res: express.Response) => {
     const auth = authFromResponse(res);
+    const sessionId =
+      (req.headers['mcp-session-id'] as string) || (req.query.sessionId as string);
+    const hadExistingSession = Boolean(sessionId && streamableSessions.has(sessionId));
+    let activeSession: ActiveStreamableSession | null = null;
     try {
-      const sessionId =
-        (req.headers['mcp-session-id'] as string) || (req.query.sessionId as string);
-
       if (req.method === 'DELETE') {
         if (sessionId && streamableSessions.has(sessionId)) {
           const session = streamableSessions.get(sessionId)!;
@@ -305,8 +363,17 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
             await sseSession.transport.close();
           } finally {
             sseSessions.delete(sessionId);
+            try {
+              sseSession.res.end();
+            } catch {
+              // Already closed.
+            }
           }
           res.status(200).json({ status: 'closed' });
+          return;
+        }
+        if (sessionId) {
+          res.status(404).json({ error: new UnknownSessionError().message });
           return;
         }
         res.status(200).json({ status: 'closed' });
@@ -314,6 +381,7 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       }
 
       const session = await getOrCreateStreamableSession(req, auth);
+      activeSession = session;
 
       if (req.method === 'POST') {
         req.headers.accept = 'application/json, text/event-stream';
@@ -339,17 +407,38 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
         }
         return;
       }
+      if (err instanceof UnknownSessionError) {
+        if (!res.headersSent) {
+          res.status(404).json({ error: err.message });
+        }
+        return;
+      }
+      if (err instanceof SessionCapacityError) {
+        if (!res.headersSent) {
+          res.status(503).json({ error: err.message });
+        }
+        return;
+      }
+      if (activeSession && !hadExistingSession) {
+        try {
+          await activeSession.server.close();
+        } catch {
+          // Best-effort cleanup of the unused server.
+        }
+      }
       logger.error({ err }, '[mcp-http] Error handling request');
       if (!res.headersSent) {
-        res.status(500).json({
-          error: err instanceof Error ? err.message : 'Streamable HTTP error',
-        });
+        res.status(500).json({ error: 'Streamable HTTP error' });
       }
     }
   };
 
   const handleSseConnection = async (req: express.Request, res: express.Response) => {
     const auth = authFromResponse(res);
+    if (sseSessions.size >= maxSseSessions) {
+      res.status(503).json({ error: new SessionCapacityError(maxSseSessions).message });
+      return;
+    }
     // Prefer an explicit public URL; otherwise derive from req.protocol/host,
     // which honour TRUST_PROXY instead of trusting raw forwarding headers.
     const baseUrl = process.env.PUBLIC_URL?.trim()
@@ -360,7 +449,13 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
 
     const transport = new AbsoluteSSEServerTransport('/messages', res, baseUrl);
     const server = createWhatsAppMcpServer({ auth });
-    sseSessions.set(transport.sessionId, { transport, server, auth });
+    sseSessions.set(transport.sessionId, {
+      transport,
+      server,
+      auth,
+      lastActivityAt: Date.now(),
+      res,
+    });
 
     res.on('close', () => {
       sseSessions.delete(transport.sessionId);
@@ -371,6 +466,20 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
     } catch (err) {
       logger.error({ err }, '[mcp-sse] Error connecting server to transport');
       sseSessions.delete(transport.sessionId);
+      try {
+        await server.close();
+      } catch {
+        // Best-effort cleanup.
+      }
+      if (!res.headersSent) {
+        res.status(503).json({ error: 'Could not open MCP SSE stream.' });
+      } else {
+        try {
+          res.end();
+        } catch {
+          // Already closed.
+        }
+      }
     }
   };
 
@@ -463,6 +572,10 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       quiet_hours: serializeQuietHoursStatus(getQuietHoursStatus()),
     });
   });
+
+  // Block cross-origin browser mutations (CSRF) across /api, including the
+  // public setup/login/logout endpoints before cookie auth is established.
+  app.use('/api', sameOriginMutationMiddleware());
 
   // Public browser-auth endpoints (session, login, logout) must be reachable
   // without a cookie so the Auth Wall can render.
@@ -568,16 +681,20 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
   registerSemanticRoutes(app);
 
   app.get('/', (req, res) => {
-    if (req.headers['mcp-session-id']) {
-      return authMiddleware(req, res, () => {
-        void handleStreamable(req, res);
-      });
-    }
     const accept = req.headers.accept || '';
-    if (accept.includes('text/event-stream')) {
-      return authMiddleware(req, res, () => {
-        void handleSseConnection(req, res);
-      });
+    const isStreamableAlias = Boolean(req.headers['mcp-session-id']);
+    const isSseAlias = !isStreamableAlias && accept.includes('text/event-stream');
+    if (isStreamableAlias || isSseAlias) {
+      const dispatch = () => {
+        authMiddleware(req, res, () => {
+          if (isStreamableAlias) void handleStreamable(req, res);
+          else void handleSseConnection(req, res);
+        });
+      };
+      // Rate-limit the root MCP aliases too; app.use('/') would also cover
+      // static/non-MCP routes, so apply the limiter only to these aliases.
+      if (rateLimiter) return rateLimiter(req, res, dispatch);
+      return dispatch();
     }
 
     // Browser visits get the static site copied to ./site; JSON clients still

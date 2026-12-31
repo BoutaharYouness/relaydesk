@@ -23,8 +23,10 @@ Rules:
   (`[A-Za-z0-9_.-]+`), for example `reader`, `assistant` or `crm-bot`.
 - **Scopes** are a comma-separated list of `read`, `draft`, `send`, `admin`.
 - **Tokens** must be at least 8 characters; use 32+ random characters.
-- Malformed, duplicate or short entries are ignored. Ignored entries never
-  turn authentication off.
+- Malformed, duplicate or short entries are ignored in a mixed list; ignored
+  entries never turn authentication off.
+- **Fail closed:** if `API_KEYS` is non-blank but contains *no* valid entry, the
+  server refuses to start instead of silently disabling authentication.
 - The legacy `API_KEY` is still accepted and always acts as an **admin** key
   labelled `api-key`.
 
@@ -63,12 +65,18 @@ API key "reader" has scopes: read. Ask the operator for a key with the "send" sc
 | Create, edit, cancel outbound drafts; edit a draft via CRM for browser sessions | `draft` |
 | Create, update, complete and delete thread tasks (`create_task`, `update_task`, `complete_task`, `delete_task`) | `draft` |
 | Build/refresh the semantic index (`index_semantic_memory`; `POST /api/semantic/index`) | `draft` / admin for REST |
-| Semantic search (`semantic_search`; `GET /api/semantic/search`, `GET /api/semantic/status`) | `read` |
+| Semantic search (`semantic_search`; `GET /api/semantic/search`, `GET /api/semantic/status`) | `read` (no implicit auto-index for `read`-only callers) |
 | Send text/media/reactions, send or confirm outbound drafts, schedule messages, retry/cancel outbox items, set/clear outbound opt-outs | `send` |
 | `sync_whatsapp_data`, `sync_chat_history`, `sync_all_chats_history` | `admin` |
 | Webhook management (`create_webhook`, `list_webhooks`, `update_webhook`, `delete_webhook`, `list_webhook_deliveries`, `retry_webhook_delivery`) | `admin` |
 | Automation rules (`create_automation_rule`, `list_automation_rules`, `update_automation_rule`, `delete_automation_rule`, `test_automation_rule`, `list_automation_runs`) | `admin` |
 | Any new/unclassified tool | `admin` (safe default) |
+
+Read tools stay read-only for `read` callers: `get_unread_messages` does not
+mark messages read unless the caller also has `draft`, `semantic_search` only
+auto-indexes for callers with `draft`, and `get_contact_profile` /
+`get_writing_brief` only auto-build a missing baseline profile for callers with
+`draft`. In `DEMO_MODE` no implicit writes happen for any caller.
 
 REST routes follow the same model:
 
@@ -76,6 +84,14 @@ REST routes follow the same model:
   `GET /api/search` and other **read** requests accept a `read` key.
 - **Mutating** `/api/*` requests (approve/reject drafts, profile edits, account
   management, `/qr` pairing) require an `admin` key or a browser session.
+- The generated QR image endpoint `GET /api/accounts/:id/qr.svg` also requires an
+  `admin` key or browser session; a `read` key gets `403`.
+- **Browser mutation guard:** state-changing `/api/*` requests authenticated by
+  cookie/cross-site browser context must be same-origin. Requests whose
+  `Origin`/`Referer` (or `Sec-Fetch-Site`) indicates another site are rejected
+  with `403`, even when `CORS_ORIGIN` allows that origin for reads. API-key
+  clients (no browser cookies) are unaffected. Prefer sending a custom header
+  such as `Authorization` or `Content-Type: application/json` from scripts.
 - The public `/health` endpoint stays reachable without a key but only exposes
   basic fields; present any valid key to see detailed diagnostics.
 - `/mcp`, `/sse`, `/messages`, `/` with a session id and `/api/*` require a key
@@ -97,9 +113,10 @@ redacted in request logs):
 }
 ```
 
-Browser CRM sessions (`wa_crm_session` cookies) always carry the full admin
-scope and are obtained with `CRM_PASSWORD` (or legacy `API_KEY` as the login
-fallback).
+Browser CRM sessions (`relaydesk_session` cookies, sent with browser requests
+and accepted alongside bearer/header keys) always carry the full admin scope and
+are obtained with `CRM_PASSWORD` (or legacy `API_KEY` as the login fallback).
+Cookie auth is subject to the same-origin mutation guard above.
 
 **Set `CRM_PASSWORD` when you use `API_KEYS`.** If only `API_KEYS` is set:
 the CRM is still protected, but there is no browser login password until
@@ -108,10 +125,17 @@ disabled so a visitor cannot claim a protected instance.
 
 ## Session binding
 
-Each Streamable HTTP / SSE MCP session is tied to the label of the key that
-opened it. Reusing that session id with a different key returns `403`, and a
-key can only delete its own session. Opening a new session requires a valid
+Each Streamable HTTP / SSE MCP session is tied to the label *and* a SHA-256
+identity hash of the key (or session cookie secret) that opened it. Reusing that
+session id with a different key returns `403`; rotating a key or logging out the
+browser session invalidates existing MCP sessions bound to the old credential.
+A key can only delete its own session. Opening a new session requires a valid
 key with at least `read`.
+
+Active session caps protect memory: `MCP_MAX_SESSIONS` (default `200`) limits
+Streamable HTTP sessions and `MCP_MAX_SSE_SESSIONS` (default `100`) limits SSE
+sessions. New sessions beyond the cap receive `503`, and unknown session ids on
+Streamable HTTP `DELETE`/requests return `404` rather than leaking state.
 
 ## Audit attribution
 

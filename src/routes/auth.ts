@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { getApiKey, getCrmSessionTtlMs, getRateLimitRpm, isDemoMode } from '../config.js';
 import {
   getCrmSessionSecret,
+  hasBrowserPasswordCredential,
   isCrmAuthRequired,
   isCrmSetupRequired,
   setCrmPassword,
@@ -82,8 +83,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
   app.post(
     '/api/auth/setup',
     express.json({ limit: '16kb' }),
-    express.urlencoded({ extended: false, limit: '16kb' }),
-    (req, res) => {
+    async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       if (isDemoMode()) {
         res.status(403).json({
@@ -107,7 +107,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
         res.status(400).json({ error: 'Passwords do not match.' });
         return;
       }
-      const result = setCrmPassword(candidate);
+      const result = await setCrmPassword(candidate);
       if (!result.ok) {
         res.status(400).json({ error: result.error || 'Could not set the workspace password.' });
         return;
@@ -122,8 +122,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
   app.post(
     '/api/auth/login',
     express.json({ limit: '16kb' }),
-    express.urlencoded({ extended: false, limit: '16kb' }),
-    (req, res) => {
+    async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       const ip = getClientIp(req);
       const current = loginLimiter.check(ip);
@@ -132,8 +131,12 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
         return;
       }
 
-      if (isCrmSetupRequired()) {
-        res.status(400).json({ error: 'Browser authentication is not configured.' });
+      if (!hasBrowserPasswordCredential()) {
+        res.status(400).json({
+          error: isCrmSetupRequired()
+            ? 'Browser authentication is not configured.'
+            : 'Browser authentication is not configured. Set CRM_PASSWORD or API_KEY to enable password login.',
+        });
         return;
       }
 
@@ -144,7 +147,7 @@ export function registerAuthRoutes(app: express.Express, options: RegisterAuthRo
           : typeof body.crm_password === 'string'
           ? body.crm_password
           : '';
-      const valid = verifyCrmPassword(candidate);
+      const valid = await verifyCrmPassword(candidate);
 
       if (!valid) {
         const failure = loginLimiter.recordFailure(ip);

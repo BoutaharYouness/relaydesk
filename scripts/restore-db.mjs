@@ -95,6 +95,11 @@ const target =
   path.resolve(arg('--db') || process.env.DB_PATH ||
     path.join(process.env.STORAGE_DIR || 'data', 'db', 'whatsapp.db'));
 
+if (backupPath === target) {
+  console.error('Backup path and target database path are the same; refusing to restore in place.');
+  process.exit(1);
+}
+
 const check = new Database(backupPath, { readonly: true, fileMustExist: true });
 let integrity;
 let backupMessages;

@@ -3,7 +3,7 @@
  * Launch the read-only demo showcase with a seeded workspace.
  *
  *   npm run demo                 # builds, seeds data/demo if empty, starts the server
- *   DEMO_RESET=true npm run demo # wipe the demo storage and re-seed
+ *   DEMO_RESET=true npm run demo # clear demo tables in demo storage and re-seed
  *   DEMO_PORT=8081 npm run demo
  *   DEMO_STORAGE_DIR=./data/demo2 npm run demo
  *
@@ -41,7 +41,7 @@ console.log(`  Profiles CRM: http://localhost:${process.env.PORT}/profiles`);
 console.log(`  MCP endpoint: http://localhost:${process.env.PORT}/mcp`);
 console.log(`  Health:       http://localhost:${process.env.PORT}/health`);
 console.log(`  Demo storage: ${process.env.STORAGE_DIR}`);
-console.log('  Reset data:   DEMO_RESET=true npm run demo');
+console.log('  Reset demo:   DEMO_RESET=true npm run demo (clears demo tables, re-seeds)');
 console.log('  MCP keys:     not required for the public read-only demo (all tools limited to read scope)');
 console.log('');
 

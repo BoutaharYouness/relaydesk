@@ -26,7 +26,7 @@ export function registerOutboundTools(server: McpServer, ctx: McpToolContext): v
         if (!row) {
           throw new Error(`Message "${message_id}" was not found.`);
         }
-        const state = getDeliveryState(row.account_id || 'default', message_id) ?? 'sent';
+        const state = getDeliveryState(row.account_id || 'default', message_id) ?? 'unknown';
         return jsonToolResult({
           message_id,
           account_id: row.account_id || 'default',

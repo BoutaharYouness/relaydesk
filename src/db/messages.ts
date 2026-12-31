@@ -192,25 +192,32 @@ export function findChat(identifier: string, accountId?: string): ChatRow | null
   const acctSql = useFilter ? ' AND account_id = ?' : '';
   const acctParams = useFilter ? [accountId!] : [];
 
+  // Deterministic tie-breaking: when account is "all" (or omitted) several
+  // accounts may have the same JID/name, so always prefer the most recently
+  // active chat and then the lowest account id/JID.
+  const orderSql = ' ORDER BY last_active_time DESC, account_id ASC, jid ASC LIMIT 1';
+
   const byJid = db
-    .prepare(`SELECT * FROM chats WHERE jid = ?${acctSql} LIMIT 1`)
+    .prepare(`SELECT * FROM chats WHERE jid = ?${acctSql}${orderSql}`)
     .get(trimmed, ...acctParams) as ChatRow | undefined;
   if (byJid) return byJid;
 
   const byName = db
-    .prepare(`SELECT * FROM chats WHERE LOWER(name) = LOWER(?)${acctSql} LIMIT 1`)
+    .prepare(`SELECT * FROM chats WHERE LOWER(name) = LOWER(?)${acctSql}${orderSql}`)
     .get(trimmed, ...acctParams) as ChatRow | undefined;
   if (byName) return byName;
 
   const bySubName = db
-    .prepare(`SELECT * FROM chats WHERE LOWER(name) LIKE LOWER(?)${acctSql} LIMIT 1`)
+    .prepare(`SELECT * FROM chats WHERE LOWER(name) LIKE LOWER(?)${acctSql}${orderSql}`)
     .get(`%${trimmed}%`, ...acctParams) as ChatRow | undefined;
   if (bySubName) return bySubName;
 
   const digitsOnly = trimmed.replace(/\D/g, '');
   if (digitsOnly.length >= 4) {
     const byPhone = db
-      .prepare(`SELECT * FROM chats WHERE (phone_number = ? OR jid LIKE ?)${acctSql} LIMIT 1`)
+      .prepare(
+        `SELECT * FROM chats WHERE (phone_number = ? OR jid LIKE ?)${acctSql}${orderSql}`
+      )
       .get(digitsOnly, `${digitsOnly}@%`, ...acctParams) as ChatRow | undefined;
     if (byPhone) return byPhone;
   }

@@ -235,6 +235,10 @@ cancel_outbox_item { "outbox_id": "outbox_…" }
   bypasses them.
 - Reminders do not notify by themselves; poll `get_inbox` / `list_reminders`,
   or connect them to webhooks (separate roadmap item).
+- Retrying a `cancelled` outbox item is refused; `sent`/`failed`/terminal rows
+  ignore late status updates. On startup and each worker tick, stale `sending`
+  outbox rows and draft claims (older than two minutes) are recovered so a crash
+  cannot strand a message or lock its draft forever.
 - Outbox rows and reminders live in SQLite; keep `STORAGE_DIR` private and
   include it in backups.
 

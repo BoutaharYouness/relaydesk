@@ -70,7 +70,7 @@ Install cloudflared as a service on the host, or run it under systemd alongside 
 - **Lost password.** Set a new `CRM_PASSWORD` in the systemd unit/environment file (it takes precedence over the stored password), or remove the `crm_password_v1` row from `app_meta` and reload `/profiles` to run first-time setup again. Changing the password invalidates old sessions; stored data is untouched.
 - **Lockout.** Five failed login attempts per IP lock that IP for 15 minutes and return `429` with `Retry-After`.
 - **Access rules.** `/api/*` (except `/api/auth/*`) and `/media/*` require a valid session cookie or API key and otherwise return `401`. `/qr` redirects unauthenticated browsers to `/profiles?next=/qr`, then returns them to the pairing page after login. `/profiles` itself stays public only as the shell that renders the Auth Wall; no profile, account or SSE request runs before login.
-- **API clients.** Bearer tokens and `X-API-Key` keep working for `/mcp`, `/sse`, `/messages` and API clients. Browser sessions do not replace API keys for MCP access.
+- **API clients.** Bearer tokens and `X-API-Key` keep working for `/mcp`, `/sse`, `/messages` and API clients. Browser sessions do not replace API keys for MCP access. Session ids are bound to the credential that opened them, and browser-authenticated `/api` mutations must be same-origin (`CORS_ORIGIN` only affects reads). A non-blank `API_KEYS` with zero valid entries fails startup.
 - **Local QR only.** Pairing codes are rendered locally as SVG at `/api/accounts/:id/qr.svg` (authenticated) and inline on `/qr`; no pairing data is sent to a third-party image host.
 - **Misconfiguration warning.** If `PUBLIC_URL` is non-localhost and neither `CRM_PASSWORD` nor `API_KEY` is set, startup logs a loud pino warning that the browser CRM, API and media are unprotected.
 
@@ -131,7 +131,7 @@ Notes:
 
 - **MP3 for `view_media`**: `sudo apt-get install -y ffmpeg` on Debian/Armbian. Without ffmpeg, audio stays in WhatsApp's original OGG/M4A format.
 - **Static site at `/`**: set `STATIC_SITE_DIR=/opt/site` to serve a folder with an `index.html` at the root URL. Leave it unset to keep the JSON status response.
-- **Idle MCP sessions**: adjust `MCP_SESSION_TTL_MS` if your MCP client holds long-lived sessions. Default is 30 minutes.
+- **Idle MCP sessions**: adjust `MCP_SESSION_TTL_MS` if your MCP client holds long-lived sessions. Default is 30 minutes. Concurrent sessions are capped by `MCP_MAX_SESSIONS` (default 200) and `MCP_MAX_SSE_SESSIONS` (default 100); requests beyond the cap get `503`.
 - **Browser sessions**: adjust `CRM_SESSION_TTL_MS` for the signed `relaydesk_session` cookie lifetime (default seven days).
 - **Rate limiting**: `RATE_LIMIT_RPM` defaults to 120 requests/minute per IP for `/api`, `/mcp`, `/sse`, `/messages`, `/qr` and `/media` (health checks are exempt). Set it to `0` to disable limiting.
 - **Multiple numbers**: all linked accounts use the same `/mcp` URL (or `/sse` for legacy clients). Pass the `account` tool parameter to choose one; omit it for the primary account.
@@ -162,7 +162,7 @@ in progress, instead of restarting the service halfway through the install.
 
 ### Baileys 7.x notes
 
-The server uses `@whiskeysockets/baileys` **^7.3.0**. Baileys 6.7.24 can show an account as `open` while `send_whatsapp_message` fails with `bad-request` because its session lookup cannot handle LID-enabled recipients; 7.x resolves PN → LID and retries per device. The 7.x upgrade also needs Node 20+ and is ESM-only (this repository is already ESM).
+The server uses `@whiskeysockets/baileys` **^7.3.1**. Baileys 6.7.24 can show an account as `open` while `send_whatsapp_message` fails with `bad-request` because its session lookup cannot handle LID-enabled recipients; 7.x resolves PN → LID and retries per device. The 7.x upgrade also needs Node 20+ and is ESM-only (this repository is already ESM).
 
 - Back up `STORAGE_DIR/accounts`, `STORAGE_DIR/auth_info` and the SQLite database before the first 7.x start. Existing auth state is migrated in place; do not re-pair a working account.
 - If an account's `creds.json` is empty or malformed, Baileys 7 raises `AuthFileCorruptError`. On startup the server moves that account's `auth_info` to `auth_info.corrupt-<timestamp>` and starts a fresh `qr_ready` state; scan the QR to pair it again. The old directory is kept as a backup.

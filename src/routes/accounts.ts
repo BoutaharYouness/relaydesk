@@ -1,4 +1,5 @@
 import express from 'express';
+import { hasScope, type AuthContext } from '../api-keys.js';
 import { updateAccountRecord } from '../db/index.js';
 import {
   createWhatsAppAccount,
@@ -70,7 +71,11 @@ export function registerAccountRoutes(
         patch.label = req.body.label.trim();
       }
       if (req.body?.is_primary !== undefined) {
-        patch.is_primary = Boolean(req.body.is_primary);
+        if (typeof req.body.is_primary !== 'boolean') {
+          res.status(400).json({ error: 'is_primary must be a boolean.' });
+          return;
+        }
+        patch.is_primary = req.body.is_primary;
       }
       const updated = updateAccountRecord(id, patch);
       if (!updated) {
@@ -94,9 +99,15 @@ export function registerAccountRoutes(
   });
 
   // Local QR rendering: pairing payloads never go to a third-party image host.
-  // Mounted before the generic account routes; authenticated with the rest of /api/*.
+  // The SVG encodes a live pairing payload, so it requires admin scope (not a
+  // read-only key) to prevent device-linking escalation.
   app.get('/api/accounts/:id/qr.svg', (req, res) => {
     try {
+      const auth = res.locals.auth as AuthContext | undefined;
+      if (!auth || !hasScope(auth.scopes, 'admin')) {
+        res.status(403).json({ error: 'Admin scope required to view pairing QR codes.' });
+        return;
+      }
       const id = req.params.id;
       const payload = readCurrentQr(id);
       if (!payload) {

@@ -79,7 +79,7 @@ export function outboxBackoffMs(attempts: number): number {
  * socket/timeout/network errors) is treated as transient and queued for retry.
  */
 export function isPermanentOutboxError(message: string): boolean {
-  return /opted out|media_type must|invalid|unsupported|too large|ENOENT|no such file|not found|missing its source|needs non-empty|could not resolve|unknown account/i.test(
+  return /opted out|media_type must|invalid recipient|invalid media|invalid url|unsupported(?: media)?|too large|exceeds the|ENOENT|no such file|missing its source|could not resolve|unknown account|needs a specific account|requires the admin scope|needs non-empty|not found in the local|was not found|belongs to a different chat|has no stored raw payload|can no longer be|cannot be sent|cannot be edited|cannot be approved/i.test(
     message
   );
 }
@@ -288,6 +288,25 @@ export function recoverStuckOutbox(now: number = Date.now(), olderThanMs: number
   return Number(result.changes);
 }
 
+/**
+ * Reset drafts left in the transient `sending` claim by a crashed process so
+ * they do not stay permanently locked, and release any pending/failed outbox
+ * rows that were waiting on them.
+ */
+export function recoverStuckOutboundDrafts(
+  now: number = Date.now(),
+  olderThanMs: number = 2 * 60 * 1000
+): number {
+  const result = getDatabase()
+    .prepare(
+      `UPDATE outbound_drafts
+       SET status = 'approved', updated_at = ?
+       WHERE status = 'sending' AND updated_at < ?`
+    )
+    .run(now, now - olderThanMs);
+  return Number(result.changes);
+}
+
 /** Atomically claim a pending item for sending. */
 export function claimOutboxItem(id: string, now: number = Date.now()): boolean {
   const result = getDatabase()
@@ -310,7 +329,7 @@ export function markOutboxSent(
       `UPDATE outbound_outbox
        SET status = 'sent', attempts = attempts + 1, sent_at = ?, sent_message_id = ?,
            sent_account_id = ?, last_error = NULL, updated_at = ?
-       WHERE id = ?`
+       WHERE id = ? AND status IN ('pending', 'sending')`
     )
     .run(now, input.messageId, input.accountId, now, id);
   return getOutboxItem(id)!;
@@ -340,7 +359,7 @@ export function markOutboxRetry(
     .prepare(
       `UPDATE outbound_outbox
        SET status = 'pending', attempts = ?, next_attempt_at = ?, last_error = ?, updated_at = ?
-       WHERE id = ?`
+       WHERE id = ? AND status IN ('pending', 'sending')`
     )
     .run(input.attempts, input.nextAttemptAt, input.error.slice(0, 1000), now, id);
   return getOutboxItem(id)!;
@@ -355,7 +374,7 @@ export function markOutboxFailed(
     .prepare(
       `UPDATE outbound_outbox
        SET status = 'failed', attempts = ?, last_error = ?, updated_at = ?
-       WHERE id = ?`
+       WHERE id = ? AND status IN ('pending', 'sending')`
     )
     .run(input.attempts, input.error.slice(0, 1000), now, id);
   return getOutboxItem(id)!;
@@ -396,6 +415,9 @@ export function retryOutboxItem(id: string, now: number = Date.now()): OutboxIte
   const current = getOutboxItem(id);
   if (!current) throw new Error(`Outbox item "${id}" was not found.`);
   if (current.status === 'sent') throw new Error(`Outbox item "${id}" was already sent.`);
+  if (current.status === 'cancelled') {
+    throw new Error(`Outbox item "${id}" was cancelled and cannot be retried.`);
+  }
   if (current.status === 'pending' || current.status === 'sending') return current;
   const nextAttemptAt = nextAllowedSendTime(now, getQuietHoursConfig());
   getDatabase()

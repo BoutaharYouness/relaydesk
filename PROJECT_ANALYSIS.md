@@ -7,8 +7,8 @@ This historical document records the initial source-code audit used to plan Rela
 - **Language & Runtime**: TypeScript (`strict: true`, `ES2022`, `NodeNext` modules) targeting Node.js >= 20.
 - **Core Stack**:
   - `@modelcontextprotocol/sdk` `^1.32.3` (Streamable HTTP + legacy SSE transports)
-  - `@whiskeysockets/baileys` `^7.3.0` (WhatsApp Web multi-device protocol)
-  - `better-sqlite3` `^11.8.1` (single-file SQLite in WAL mode with FTS5)
+  - `@whiskeysockets/baileys` `^7.3.0` at baseline (currently `^7.3.1`; see `package.json`)
+  - `better-sqlite3` `^11.8.1` at baseline (currently `^12.11.1`; see `package.json`)
   - `express` `^5.3.0`, `cors`, `express-rate-limit`, `pino`, `zod` `^4.6.7`
 - **Source Footprint**: ~68 TypeScript modules under `src/`:
   - `src/db/`: schema initialization, inline migrations, composite `(account_id, id)` keys, FTS5 triggers, cleanup utilities.

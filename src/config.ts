@@ -83,6 +83,17 @@ export function getCrmSessionTtlMs(): number {
   return Number.isFinite(ttl) && ttl > 0 ? ttl : 7 * 24 * 60 * 60 * 1000;
 }
 
+/** Whether the HTTP listener is bound only to a loopback interface. */
+export function isLocalBindHost(): boolean {
+  const host = (getHost() || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '::1' ||
+    host === '::ffff:127.0.0.1'
+  );
+}
+
 export function isLocalPublicUrl(): boolean {
   try {
     const host = new URL(getPublicUrl()).hostname.toLowerCase();

@@ -6,6 +6,7 @@ import {
   completeReminder,
   countDueReminders,
   createReminder,
+  getReminder,
   listReminders,
   summarizeReminder,
   type ReminderCondition,
@@ -23,6 +24,26 @@ const REMINDER_STATUSES = [
   'all',
 ] as const;
 const MAX_REMINDER_AHEAD_MS = 366 * 24 * 60 * 60 * 1000;
+
+function assertReminderAccount(
+  ctx: McpToolContext,
+  reminderId: string,
+  account: string | undefined,
+  tool: string
+): void {
+  if (account === undefined) return;
+  const acctId = ctx.resolveAcct(account);
+  if (acctId === 'all') {
+    throw new Error(`${tool} needs a specific account, not "all".`);
+  }
+  const reminder = getReminder(reminderId);
+  if (!reminder) throw new Error(`Reminder "${reminderId}" was not found.`);
+  if (reminder.account_id !== acctId) {
+    throw new Error(
+      `Reminder "${reminderId}" belongs to WhatsApp account "${reminder.account_id}", not "${acctId}".`
+    );
+  }
+}
 
 function parseReminderTime(
   dueAt: string | number | undefined,
@@ -167,9 +188,11 @@ export function registerReminderTools(server: McpServer, ctx: McpToolContext): v
     'Marks a reminder as done (handled) so it no longer shows as due.',
     {
       reminder_id: z.string().describe('Reminder id from create_reminder or list_reminders'),
+      account: ctx.accountParam,
     },
-    async ({ reminder_id }) => {
+    async ({ reminder_id, account }) => {
       try {
+        assertReminderAccount(ctx, reminder_id, account, 'complete_reminder');
         const reminder = completeReminder(reminder_id);
         return jsonToolResult({ status: 'done', reminder: summarizeReminder(reminder) });
       } catch (err) {
@@ -183,9 +206,11 @@ export function registerReminderTools(server: McpServer, ctx: McpToolContext): v
     'Cancels a reminder so it will not become due.',
     {
       reminder_id: z.string().describe('Reminder id from create_reminder or list_reminders'),
+      account: ctx.accountParam,
     },
-    async ({ reminder_id }) => {
+    async ({ reminder_id, account }) => {
       try {
+        assertReminderAccount(ctx, reminder_id, account, 'cancel_reminder');
         const reminder = cancelReminder(reminder_id);
         return jsonToolResult({ status: 'cancelled', reminder: summarizeReminder(reminder) });
       } catch (err) {

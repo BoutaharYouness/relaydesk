@@ -129,22 +129,53 @@ export function registerAccountTools(server: McpServer, ctx: McpToolContext): vo
       account: ctx.accountParam,
     },
     async ({ account }) => {
-      const targetAcct = ctx.resolveAcct(account);
-      const status = getWhatsAppStatus(targetAcct === 'all' ? undefined : targetAcct);
-      const allAccounts = listWhatsAppAccountStatuses();
-      return jsonToolResult({
-        account_id: status.accountId,
-        label: status.label,
-        connected: status.connected,
-        state: status.state,
-        user_name: status.userName,
-        phone_number: status.phoneNumber,
-        user_jid: status.userJid,
-        has_qr: Boolean(status.qrCode),
-        last_connected: safeIsoDate(status.lastConnectedTime),
-        total_accounts: allAccounts.length,
-        connected_accounts: allAccounts.filter((a) => a.connected).length,
-      });
+      try {
+        const targetAcct = ctx.resolveAcct(account);
+        const allAccounts = listWhatsAppAccountStatuses();
+        const summarize = (status: Awaited<ReturnType<typeof getWhatsAppStatus>>) => ({
+          account_id: status.accountId,
+          label: status.label,
+          connected: status.connected,
+          state: status.state,
+          user_name: status.userName,
+          phone_number: status.phoneNumber,
+          user_jid: status.userJid,
+          has_qr: Boolean(status.qrCode),
+          last_connected: safeIsoDate(status.lastConnectedTime),
+        });
+        if (targetAcct === 'all') {
+          const primary =
+            allAccounts.find((entry) => entry.accountId === 'default') || allAccounts[0];
+          return jsonToolResult({
+            ...(primary
+              ? summarize(primary)
+              : {
+                  account_id: null,
+                  label: null,
+                  connected: false,
+                  state: 'disconnected',
+                  user_name: null,
+                  phone_number: null,
+                  user_jid: null,
+                  has_qr: false,
+                  last_connected: null,
+                }),
+            account_id: 'all',
+            connected: allAccounts.some((entry) => entry.connected),
+            accounts: allAccounts.map(summarize),
+            total_accounts: allAccounts.length,
+            connected_accounts: allAccounts.filter((entry) => entry.connected).length,
+          });
+        }
+        const status = getWhatsAppStatus(targetAcct);
+        return jsonToolResult({
+          ...summarize(status),
+          total_accounts: allAccounts.length,
+          connected_accounts: allAccounts.filter((entry) => entry.connected).length,
+        });
+      } catch (err) {
+        return errorToolResult('Error retrieving connection status', err);
+      }
     }
   );
 }

@@ -175,25 +175,91 @@ export async function indexSemanticMemory(
   const model = embeddingModelId();
   const db = getDatabase();
 
-  const accountClause = options.accountId ? ' AND account_id = ?' : '';
+  const msgAccountClause = options.accountId ? ' AND m.account_id = ?' : '';
+  const memAccountClause = options.accountId ? ' AND mem.account_id = ?' : '';
   const accountParams = options.accountId ? [options.accountId] : [];
-  const chatClause = options.chatJid ? ' AND chat_jid = ?' : '';
+  const msgChatClause = options.chatJid ? ' AND m.chat_jid = ?' : '';
+  const memChatClause = options.chatJid ? ' AND mem.chat_jid = ?' : '';
   const chatParams = options.chatJid ? [options.chatJid] : [];
 
-  const messages = db
+  const messageColumns = 'm.id, m.account_id, m.chat_jid, m.text, m.timestamp';
+  const memoryColumns = 'mem.id, mem.account_id, mem.chat_jid, mem.note, mem.updated_at';
+  const messageWhere = `TRIM(COALESCE(m.text, '')) NOT IN ${EXCLUDED_MESSAGE_TEXT}${msgAccountClause}${msgChatClause}`;
+  const memoryWhere = `TRIM(COALESCE(mem.note, '')) <> ''${memAccountClause}${memChatClause}`;
+
+  // Backfill oldest-unindexed work first: select only rows that have no
+  // embedding for the active model, so a large already-indexed recent history
+  // cannot starve older messages/memories out of the limited batch.
+  const missingMessages = db
     .prepare(
-      `SELECT id, account_id, chat_jid, text, timestamp FROM messages
-       WHERE TRIM(COALESCE(text, '')) NOT IN ${EXCLUDED_MESSAGE_TEXT}${accountClause}${chatClause}
-       ORDER BY timestamp DESC, id DESC LIMIT ?`
+      `SELECT ${messageColumns} FROM messages m
+       WHERE ${messageWhere}
+         AND NOT EXISTS (
+           SELECT 1 FROM semantic_embeddings e
+           WHERE e.kind = 'message' AND e.ref_id = m.id
+             AND e.account_id = m.account_id AND e.model = ?
+         )
+       ORDER BY m.timestamp DESC, m.id DESC LIMIT ?`
     )
-    .all(...accountParams, ...chatParams, limit) as MessageRow[];
-  const memories = db
+    .all(...accountParams, ...chatParams, model, limit) as MessageRow[];
+  const missingMemories = db
     .prepare(
-      `SELECT id, account_id, chat_jid, note, updated_at FROM conversation_memories
-       WHERE TRIM(COALESCE(note, '')) <> ''${accountClause}${chatClause}
-       ORDER BY updated_at DESC, id DESC LIMIT ?`
+      `SELECT ${memoryColumns} FROM conversation_memories mem
+       WHERE ${memoryWhere}
+         AND NOT EXISTS (
+           SELECT 1 FROM semantic_embeddings e
+           WHERE e.kind = 'memory' AND e.ref_id = CAST(mem.id AS TEXT)
+             AND e.account_id = mem.account_id AND e.model = ?
+         )
+       ORDER BY mem.updated_at DESC, mem.id DESC LIMIT ?`
     )
-    .all(...accountParams, ...chatParams, limit) as MemoryRow[];
+    .all(...accountParams, ...chatParams, model, limit) as MemoryRow[];
+
+  // Also inspect recently indexed rows for changed text when the batch has
+  // spare capacity (or when a forced re-index was requested).
+  let changedMessages: MessageRow[] = [];
+  let changedMemories: MemoryRow[] = [];
+  if (options.force) {
+    changedMessages = db
+      .prepare(
+        `SELECT ${messageColumns} FROM messages m WHERE ${messageWhere}
+         ORDER BY m.timestamp DESC, m.id DESC LIMIT ?`
+      )
+      .all(...accountParams, ...chatParams, limit) as MessageRow[];
+    changedMemories = db
+      .prepare(
+        `SELECT ${memoryColumns} FROM conversation_memories mem WHERE ${memoryWhere}
+         ORDER BY mem.updated_at DESC, mem.id DESC LIMIT ?`
+      )
+      .all(...accountParams, ...chatParams, limit) as MemoryRow[];
+  } else if (missingMessages.length < limit) {
+    changedMessages = db
+      .prepare(
+        `SELECT ${messageColumns} FROM messages m
+         WHERE ${messageWhere}
+           AND EXISTS (
+             SELECT 1 FROM semantic_embeddings e
+             WHERE e.kind = 'message' AND e.ref_id = m.id
+               AND e.account_id = m.account_id AND e.model = ?
+           )
+         ORDER BY m.timestamp DESC, m.id DESC LIMIT ?`
+      )
+      .all(...accountParams, ...chatParams, model, limit - missingMessages.length) as MessageRow[];
+  }
+  if (!options.force && missingMemories.length < limit) {
+    changedMemories = db
+      .prepare(
+        `SELECT ${memoryColumns} FROM conversation_memories mem
+         WHERE ${memoryWhere}
+           AND EXISTS (
+             SELECT 1 FROM semantic_embeddings e
+             WHERE e.kind = 'memory' AND e.ref_id = CAST(mem.id AS TEXT)
+               AND e.account_id = mem.account_id AND e.model = ?
+           )
+         ORDER BY mem.updated_at DESC, mem.id DESC LIMIT ?`
+      )
+      .all(...accountParams, ...chatParams, model, limit - missingMemories.length) as MemoryRow[];
+  }
 
   const existing = new Map<string, string>();
   const existingRows = db
@@ -216,7 +282,7 @@ export async function indexSemanticMemory(
   const tasks: IndexTask[] = [];
   let skipped = 0;
 
-  for (const row of messages) {
+  for (const row of options.force ? changedMessages : [...missingMessages, ...changedMessages]) {
     const text = prepareText(String(row.text ?? ''));
     if (!text) continue;
     const hash = hashText(text);
@@ -234,7 +300,7 @@ export async function indexSemanticMemory(
       hash,
     });
   }
-  for (const row of memories) {
+  for (const row of options.force ? changedMemories : [...missingMemories, ...changedMemories]) {
     const text = prepareText(String(row.note ?? ''));
     if (!text) continue;
     const refId = String(row.id);
@@ -254,7 +320,9 @@ export async function indexSemanticMemory(
     });
   }
 
-  const considered = messages.length + memories.length;
+  const considered =
+    (options.force ? changedMessages : [...missingMessages, ...changedMessages]).length +
+    (options.force ? changedMemories : [...missingMemories, ...changedMemories]).length;
   let messagesIndexed = 0;
   let memoriesIndexed = 0;
   const upsert = db.prepare(

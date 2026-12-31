@@ -33,6 +33,8 @@ export interface AuthContext {
   label: string;
   scopes: ApiScope[];
   source: 'legacy' | 'env' | 'session' | 'open';
+  /** Opaque hash of the presented credential, used to bind MCP sessions to the actual secret. */
+  identity?: string;
 }
 
 export const OPEN_AUTH: AuthContext = {
@@ -59,6 +61,21 @@ export function expandScopes(requested: readonly ApiScope[]): ApiScope[] {
 
 export function hasScope(scopes: readonly ApiScope[], required: ApiScope): boolean {
   return scopes.some((scope) => SCOPE_RANK[scope] >= SCOPE_RANK[required]);
+}
+
+/**
+ * Returns a configuration error when `API_KEYS` is set but contains no valid
+ * entries. Callers must fail closed in this state instead of treating it as an
+ * unconfigured (open) server.
+ */
+export function getApiKeysConfigError(): string | null {
+  const raw = process.env.API_KEYS;
+  if (!raw || !raw.trim()) return null;
+  if (parseApiKeys(raw).length > 0) return null;
+  return (
+    'API_KEYS is set but contains no valid entries. Expected semicolon-separated ' +
+    'label:scopes:token entries (tokens >= 8 chars, scopes read/draft/send/admin).'
+  );
 }
 
 /** Parse the `API_KEYS` env value. Invalid or duplicate entries are skipped. */
@@ -112,9 +129,12 @@ export function getConfiguredApiKeys(): ParsedApiKey[] {
   return keys;
 }
 
-/** Whether any API key is configured. Empty means unauthenticated mode. */
+/**
+ * Whether any API key is configured. An invalid non-blank API_KEYS value also
+ * counts as configured so it fails closed to unauthenticated mode.
+ */
 export function isApiAuthRequired(): boolean {
-  return getConfiguredApiKeys().length > 0;
+  return getConfiguredApiKeys().length > 0 || getApiKeysConfigError() !== null;
 }
 
 /** Human-readable scope list for error messages and docs. */

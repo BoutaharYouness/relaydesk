@@ -84,14 +84,30 @@ pending ──approve──▶ approved ──claim──▶ sending ──▶ s
 ```
 
 - Default lifetime is 24 hours (`OUTBOUND_DRAFT_TTL_MS`, minimum 60 seconds).
-  Expired drafts return `status: "expired"` and cannot be sent.
-- Only `pending` and `failed` drafts are editable. Approval locks the body and
-  recipient; edit/re-approve attempts on `approved` drafts are refused. Cancel
-  an approved draft and create a new one if its content needs to change.
+  Reading or listing an expired pending/approved draft reports
+  `status: "expired"` **without mutating the stored row** (so read-scoped keys
+  stay read-only). The write paths (approve/update/claim) enforce the same
+  expiry check and refuse expired drafts; a later write path may persist the
+  terminal `expired` state.
+- Only `pending` and `failed` drafts are editable through normal edit paths.
+  Approval locks the body and recipient; edit/re-approve attempts on `approved`
+  drafts are refused. A sender may supply a final `text`/`caption` at send time
+  (`send_outbound_draft` body override / CRM save-and-send); that final body is
+  sent and, if it differs, recorded as a human edit signal.
 - A send (direct or outbox retry) atomically claims the draft as `sending`.
   Concurrent sends, rejects, cancels and expiry cannot touch a `sending` draft.
   A transient outbox retry returns the draft to `approved`.
+- Once a message has been transmitted, later local bookkeeping failures never
+  mark the draft `failed` or requeue it for a duplicate send. If a process
+  crashes while a draft is `sending`, stale claims older than two minutes are
+  recovered to `approved` on worker startup and each tick.
+- `reject` only accepts `pending`/`approved`/`failed`; `cancel` does not allow
+  `sent`, `sending`, `rejected` or `expired`; rejecting an already-rejected
+  draft is idempotent. The outbox refuses to retry cancelled items.
 - Sending an already-sent draft is refused; the sent message id is returned.
+- MCP mutation tools that take `account` reject `"all"`; outbox `retry` ignores
+  non-retryable terminal states. REST `send` flags on approve/send endpoints and
+  `is_primary` on accounts must be real booleans, not truthy strings.
 
 ## Human approval in the CRM
 
@@ -129,9 +145,14 @@ draft. Browser sessions are required for approvals/mutations; the API is:
 | `POST /api/outbound/drafts/:id/reject` with `{reason?}` | `admin` / browser | Reject |
 | `POST /api/outbound/drafts/:id/cancel` | `admin` / browser | Cancel |
 
-A failed approve/send returns the error plus the updated draft
-(`status: "failed"`, `error`); the send error is kept on the draft for the next
-review.
+A failed approve/send before transmission returns the error plus the updated
+draft (`status: "failed"`, `error`); the send error is kept on the draft for the
+next review. A failure that happens *after* WhatsApp accepted the send is only
+logged and never turns the transmitted draft into `failed` or schedules a
+duplicate.
+
+Mutation routes under `/api/outbound/drafts` are additionally protected by the
+same-origin browser mutation guard (see [`ACCESS_CONTROL.md`](ACCESS_CONTROL.md)).
 
 ## Edit signals
 

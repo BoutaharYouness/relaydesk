@@ -39,12 +39,14 @@
 - **Production hardening**: Scoped API keys (`read` < `draft` < `send` < `admin`), session binding, HMAC-SHA256 `relaydesk_session` cookies, brute-force login lockout, HTTP security headers, explicit CORS header allowlist, per-IP rate limiting, log redaction, SSRF protection, and local SVG QR rendering.
 - **Read-only Demo Mode**: Run `npm run demo` to launch a synthetic seeded workspace with zero live WhatsApp connections and blocked mutations.
 
-## 3. Architecture Overview
+## 3. Architecture & Usage Diagrams
+
+### 3.1 Architecture Overview
 
 ```mermaid
 flowchart LR
-  MCP["MCP Clients"] -->|Streamable HTTP /mcp or /sse| S["RelayDesk Express Server"]
-  UI["Browser Operator"] -->|/profiles & /qr| S
+  MCP["MCP Clients"] -->|"Streamable HTTP /mcp or /sse"| S["RelayDesk Express Server"]
+  UI["Browser Operator"] -->|"/profiles & /qr"| S
   S --> L["MCP Layer: 73 Tools · Resources · Prompts"]
   S --> R["REST API /api/* · /health · /ready"]
   L --> D["Domain Services (Profiles, Outbox, Tasks, Analytics, Semantic)"]
@@ -57,6 +59,252 @@ flowchart LR
 ```
 
 Detailed design notes: [`ARCHITECTURE.md`](ARCHITECTURE.md), [`PROJECT_ANALYSIS.md`](PROJECT_ANALYSIS.md), and [`ROADMAP.md`](ROADMAP.md).
+
+### 3.2 End-to-end usage flow
+
+```mermaid
+flowchart TD
+  A["1. Start RelayDesk<br/>Docker Compose or Node.js"] --> B["2. Open http://localhost:8080<br/>Landing page: live health, routes and aliases"]
+  B --> C{"Who is using RelayDesk?"}
+  C -->|"Browser operator"| D["3a. Unlock /profiles<br/>CRM_PASSWORD or first-run setup"]
+  C -->|"MCP client / API"| E["3b. Connect to /mcp or /sse<br/>Authorization: Bearer scoped key"]
+  D --> F["4. Pair WhatsApp account(s)<br/>/qr → WhatsApp → Linked devices"]
+  F --> G["5. Messages arrive through Baileys<br/>stored in SQLite WAL + FTS5"]
+  E --> G
+  G --> H["6a. Work the CRM<br/>profiles · follow-up queue · pipeline · tasks · reminders · search"]
+  G --> I["6b. Let MCP clients read, triage and answer<br/>writing briefs · drafts · scheduling · semantic memory"]
+  H --> J["7. Outbound message<br/>direct send, draft approval or queued delivery"]
+  I --> J
+  J --> K["8. Deliver through the linked WhatsApp account<br/>scopes, opt-outs, quiet hours and audit enforced"]
+  K --> L["9. React and observe<br/>events → MCP push / signed webhooks · automations · analytics"]
+  L --> H
+  L --> I
+```
+
+### 3.3 How outbound messages are sent
+
+RelayDesk separates **composing** a message from **transmitting** it. The same guardrails apply to MCP clients and the CRM: scoped authentication, optional human confirmation, opt-out checks, quiet-hours deferral, reliable retry, and an audit entry with the acting key or browser session.
+
+```mermaid
+flowchart TD
+  Start["Outbound request<br/>send_whatsapp_message · send_media · send_outbound_draft · CRM send"] --> Auth{"Valid credential<br/>and required scope?"}
+  Auth -->|"No"| Deny["401 / 403<br/>Nothing sent"]
+  Auth -->|"Yes"| Kind{"Is this a draft send?"}
+
+  Kind -->|"Yes — draft_id"| Confirm{"confirm: true or<br/>human CRM approval?"}
+  Confirm -->|"No"| Preview["Return preview<br/>status: confirmation_required<br/>Nothing sent"]
+  Confirm -->|"Yes"| QuietDraft{"Quiet hours active<br/>and no admin force_now?"}
+  QuietDraft -->|"Yes"| QueueDraft["Approve draft if needed<br/>Queue outbox item (reason: quiet_hours)<br/>Draft stays approved until delivered"]
+  QuietDraft -->|"No"| Claim["Atomically claim draft<br/>pending / approved / failed → sending"]
+  Claim --> SendDraft["Send through selected WhatsApp account"]
+  SendDraft --> DraftOK{"Message transmitted?"}
+  DraftOK -->|"Yes"| DraftSent["draft = sent<br/>message_id stored · audit sent"]
+  DraftOK -->|"No, before transmission"| DraftFailed["draft = failed<br/>error stored · audit failed / blocked"]
+
+  Kind -->|"No — direct send"| Required{"OUTBOUND_CONFIRMATION=required?"}
+  Required -->|"Yes"| MakeDraft["Create pending draft<br/>status: confirmation_required<br/>Nothing sent"]
+  Required -->|"No"| QuietDirect{"Quiet hours active<br/>and no admin force_now?"}
+  QuietDirect -->|"Yes"| QueueDirect["Queue outbox item<br/>reason: quiet_hours<br/>status: queued"]
+  QuietDirect -->|"No"| Guards["Preflight<br/>account · recipient · opt-out · media validation"]
+  Guards --> Blocked{"Opted out or<br/>permanent error?"}
+  Blocked -->|"Yes"| Block["Blocked / failed<br/>audit blocked or failed<br/>No automatic retry"]
+  Blocked -->|"No"| Deliver["Send through selected WhatsApp account"]
+  Deliver --> DirectOK{"Sent?"}
+  DirectOK -->|"Yes"| Sent["status: sent<br/>message_id + delivery state<br/>audit sent"]
+  DirectOK -->|"Transient error"| RetryQueue["Queue outbox item<br/>reason: retry · automatic backoff"]
+
+  QueueDraft --> Worker["Outbox worker delivers when allowed"]
+  QueueDraft --> Done["Return queued status to caller"]
+  QueueDirect --> Done
+  RetryQueue --> Done
+  Preview --> Done
+  MakeDraft --> Done
+  DraftSent --> Done
+  DraftFailed --> Done
+  Block --> Done
+  Sent --> Done
+```
+
+Key rules:
+
+- **Scopes**: `send` is required for direct sends, reactions, `send_outbound_draft`, scheduling, and outbox retries. `create_outbound_draft` / `update_outbound_draft` / `cancel_outbound_draft` need `draft`.
+- **Direct sends**: callable with `send` when `OUTBOUND_CONFIRMATION=off`. A recipient on the persistent opt-out list is always blocked.
+- **Enforced confirmation**: with `OUTBOUND_CONFIRMATION=required`, `send_whatsapp_message` and `send_media` do not transmit; they create a `pending` draft and return `status: "confirmation_required"`.
+- **Quiet hours**: during the configured window, direct sends and approved draft sends are queued in SQLite (`outbox`) and delivered after the window. Only an admin key can pass `force_now: true`; browser sessions, `send`-only keys, and the worker cannot bypass quiet hours.
+- **Reactions**: `send_reaction` has no draft equivalent. In required mode it needs `confirm: true`; during quiet hours it returns `status: "quiet_hours"` instead of queueing.
+- **Failure handling**: transient errors on a direct send are captured in the outbox for retry. A failed draft is persisted as `failed` only if the error happened before WhatsApp accepted the message; once transmitted, bookkeeping failures never cause a duplicate send.
+
+### 3.4 Draft lifecycle
+
+Drafts are stored in SQLite (`outbound_drafts`). A draft never sends itself: an MCP client must call `send_outbound_draft` with `confirm: true`, or a human must approve it in **Outbound Approvals** in the CRM.
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: create_outbound_draft / required-mode send
+    pending --> approved: human approves
+    pending --> sending: send_outbound_draft confirm true
+    pending --> rejected: reject
+    pending --> cancelled: cancel
+    pending --> expired: 24h TTL elapsed
+
+    approved --> sending: CRM send now / outbox claim
+    approved --> rejected: reject
+    approved --> cancelled: cancel
+    approved --> expired: TTL elapsed
+
+    sending --> sent: WhatsApp accepted
+    sending --> failed: error before transmission
+    sending --> approved: transient retry / stale claim recovery
+
+    failed --> approved: approve / edit and retry
+    failed --> sending: send confirm true
+    failed --> rejected: reject
+    failed --> cancelled: cancel
+
+    sent --> [*]
+    rejected --> [*]
+    cancelled --> [*]
+    expired --> [*]
+```
+
+Draft behaviour:
+
+- **Create**: text or media draft with resolved recipient, `created_by`, original body and optional reply target. Default lifetime is 24 hours (`OUTBOUND_DRAFT_TTL_MS`).
+- **Edit**: only `pending` and `failed` drafts can be edited normally. Editing preserves `original_text`; approval locks the body and recipient, though the sender may supply a final `text`/`caption` override at send time.
+- **Approve / send**: CRM approval records `approved_by` and can optionally send immediately. A send atomically claims the draft as `sending`, so concurrent sends and worker ticks cannot transmit it twice.
+- **Human edit signals**: when an edited draft is successfully sent, the original vs final text is stored in `draft_edits` and returned by `get_writing_brief` as `recent_human_edits` — a few-shot signal of how the human rewrites replies.
+- **Quiet hours**: approving/sending during quiet hours moves the draft to `approved` and queues an outbox item linked by `draft_id`; the worker marks the draft `sent` or `failed` after delivery.
+- **Stale claims**: a draft stuck in `sending` for more than two minutes is recovered to `approved` on worker startup and each tick.
+- **Terminal states**: `sent`, `rejected`, `cancelled` and `expired` drafts cannot be sent again. Reject/cancel are not allowed while `sending`.
+
+### 3.5 Durable outbox, scheduling and reminders
+
+The outbox is an in-process SQLite worker — no external queue is required. It delivers deferred, scheduled and retried outbound messages and updates any linked draft.
+
+```mermaid
+flowchart TD
+  Src["Sources<br/>quiet hours · transient direct-send failure · schedule_message · draft send during quiet hours"] --> Pending["outbox item: pending<br/>payload + scheduled_for + reason + attempts"]
+  Pending --> Tick["Worker tick every 10s<br/>refresh reminders · recover stale sending rows"]
+  Tick --> Due{"Due and outside quiet hours?"}
+  Due -->|"No, quiet hours"| Defer["Reschedule to next allowed time"]
+  Defer --> Pending
+  Due -->|"No, not due yet"| Pending
+  Due -->|"Yes"| Claim["Atomic claim: pending → sending<br/>linked draft also claimed if draft_id"]
+  Claim --> Send["Send text / media via WhatsApp account"]
+  Send --> Outcome{"Result"}
+  Outcome -->|"Success"| Sent["outbox = sent<br/>linked draft = sent<br/>audit sent · emit outbox.sent"]
+  Outcome -->|"Transient failure<br/>and attempts left"| Retry["outbox = pending<br/>attempts + 1 · exponential backoff<br/>linked draft returns to approved"]
+  Outcome -->|"Permanent failure or<br/>max attempts reached"| Failed["outbox = failed<br/>linked draft = failed<br/>audit blocked / failed · emit outbox.failed"]
+  Retry --> Pending
+  Failed --> Manual{"Operator action"}
+  Manual -->|"retry_outbox_item / API retry"| Pending
+  Manual -->|"cancel_outbox_item / API cancel"| Cancelled["outbox = cancelled"]
+  Pending --> Manual2["Operator can cancel<br/>pending/failed item"]
+  Manual2 --> Cancelled
+```
+
+Related scheduling and reminder features:
+
+- **Reminders**: `create_reminder` stores local follow-ups (`time` or `if_no_reply` conditions); due reminders appear in `get_inbox` and `/api/reminders`, but RelayDesk never sends a WhatsApp message by itself when a reminder becomes due.
+- **Scheduled sends**: `schedule_message` validates a delay between 5 seconds and 366 days, shifts out of quiet hours, and stores the full payload (including media source) in the outbox.
+- **Manual controls**: `list_outbox`, `retry_outbox_item`, `cancel_outbox_item`, and the CRM/API outbox routes; `GET /health` (authorized) exposes outbox counts and quiet-hours status.
+- **At-least-once delivery**: a crash between the WhatsApp send and the database update can theoretically duplicate a send; stale `sending` rows are recovered after two minutes.
+
+### 3.6 Complete feature map
+
+```mermaid
+flowchart TB
+  RD["RelayDesk<br/>self-hosted WhatsApp MCP gateway + contact intelligence CRM"]
+
+  subgraph ACCESS["Access & security"]
+    A1["Browser Auth Wall<br/>scrypt password · HMAC cookie session · logout"]
+    A2["Scoped API keys<br/>read → draft → send → admin"]
+    A3["Hardening<br/>rate limits · CORS allowlist · CSP headers · SSRF guard · same-origin mutations · login lockout"]
+    A4["Audit attribution<br/>auth_label on sends, drafts and outbound audit"]
+  end
+
+  subgraph ENTRY["Entry points"]
+    E1["Landing page /<br/>guide, routes, aliases, live health"]
+    E2["CRM UI /profiles + QR /qr"]
+    E3["MCP Streamable HTTP /mcp"]
+    E4["Legacy SSE /sse + /messages"]
+    E5["REST /api/* · /health · /ready · /media/:id"]
+  end
+
+  subgraph WA["WhatsApp connectivity"]
+    W1["Multi-account Baileys manager<br/>isolated auth per account"]
+    W2["Local QR pairing<br/>SVG rendered on server"]
+    W3["Messaging<br/>text · media · groups · reactions · quoted replies"]
+    W4["Inbound storage & sync<br/>composite message keys · history backfill"]
+    W5["Phone-notification friendly<br/>markOnlineOnConnect: false"]
+  end
+
+  subgraph CRM["Contact intelligence CRM"]
+    P1["Writing-DNA profiles<br/>style metrics · languages · topics · guidelines"]
+    P2["Profile enrichment<br/>notes · labels · tags · relationship · pipeline"]
+    P3["Follow-up queue<br/>unanswered chats · auto-draft all"]
+    P4["Outbound Approvals<br/>edit · approve and send · reject"]
+    P5["Workspace tools<br/>FTS5 search · tasks · reminders · analytics · MCP clients"]
+    P6["Profile refresh lifecycle<br/>5-minute debounce · pending badge"]
+  end
+
+  subgraph OUT["Outbound safety & delivery"]
+    O1["Draft workflow<br/>create · edit · approve · reject · cancel"]
+    O2["Opt-out list + audit trail + delivery status"]
+    O3["Quiet hours<br/>timezone-aware deferral"]
+    O4["Durable outbox<br/>atomic claims · retries · backoff · cancel"]
+    O5["Scheduled sends + follow-up reminders"]
+    O6["Media checks<br/>size · SSRF · local path confinement"]
+  end
+
+  subgraph AUTO["Events & automation"]
+    V1["Event bus<br/>message · draft · outbox · reminder · task · profile · account · automation"]
+    V2["MCP push subscriptions<br/>notifications/message"]
+    V3["Signed webhooks<br/>HMAC-SHA256 · retries · never follow redirects"]
+    V4["Automation rules<br/>local-only actions: task, pin, mute, snooze, tag, reminder"]
+  end
+
+  subgraph INT["Intelligence & memory"]
+    I1["SQLite WAL + FTS5<br/>full-text message search"]
+    I2["Semantic memory<br/>offline hash embeddings or remote /embeddings"]
+    I3["Writing briefs<br/>recent human edits as style signals"]
+    I4["Conversation memories<br/>digests · context · recall tools"]
+  end
+
+  subgraph OPS["Operations"]
+    X1["Docker Compose / Node CLI<br/>non-root container · named volume"]
+    X2["Online backup + restore"]
+    X3["Health, readiness, diagnostics<br/>alerts and monitoring hooks"]
+    X4["Read-only demo mode<br/>seeded synthetic workspace"]
+    X5["73 MCP tools · 6 resources/templates · 4 prompts"]
+  end
+
+  RD --> ACCESS
+  RD --> ENTRY
+  ENTRY --> WA
+  ENTRY --> CRM
+  ENTRY --> OUT
+  WA --> OUT
+  WA --> INT
+  CRM --> INT
+  OUT --> AUTO
+  AUTO --> CRM
+  CRM --> OUT
+  INT --> AUTO
+  RD --> OPS
+```
+
+Feature-to-surface summary:
+
+| Domain | Primary surface | What it provides |
+| :--- | :--- | :--- |
+| Access & security | `/api/auth/*`, `/profiles`, API keys | CRM login, first-run setup, scoped keys, session binding, rate limits, audit attribution |
+| WhatsApp connectivity | `/qr`, `/profiles`, `/mcp` | Multi-account pairing and sockets, inbound messages, groups, media, reactions, history sync |
+| Contact intelligence CRM | `/profiles` | Writing-DNA profiles, notes/labels, follow-up queue, pipeline, approvals, tasks, reminders, analytics, search |
+| Outbound safety | MCP outbound tools, `/api/outbound/*`, CRM | Drafts/approvals, opt-outs, audit, quiet hours, outbox retries, scheduled sends, delivery tracking |
+| Events & automation | MCP push tools, webhooks, automations | Live notifications, signed HTTP webhooks, rule-based local actions, run logs |
+| Intelligence | Search, semantic tools, profile tools | FTS5 keyword search, semantic message/memory search, writing briefs, conversation digests and memories |
+| Operations | `/`, `/health`, `/ready`, CLI, Docker | Landing guide, health diagnostics, backups, restore, demo mode, containerized deployment |
 
 ## 4. Technologies
 

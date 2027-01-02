@@ -270,10 +270,20 @@ describe('server HTTP hardening', () => {
     assert.equal(body.version, APP_VERSION);
   });
 
-  it('only serves a root static site when STATIC_SITE_DIR is set', async () => {
-    const withoutSite = await fetch(`${base}/`, { headers: { accept: 'text/html' } });
-    assert.match(withoutSite.headers.get('content-type') || '', /application\/json/);
-    await withoutSite.arrayBuffer();
+  it('serves the built-in landing page at / and prefers STATIC_SITE_DIR when set', async () => {
+    const builtIn = await fetch(`${base}/`, { headers: { accept: 'text/html' } });
+    assert.match(builtIn.headers.get('content-type') || '', /text\/html/);
+    assert.equal(builtIn.headers.get('cache-control'), 'no-store');
+    const landing = await builtIn.text();
+    assert.match(landing, /Bienvenue sur RelayDesk/);
+    for (const target of ['/profiles', '/qr?account=default', '/mcp', '/health', '/ready']) {
+      assert.ok(landing.includes(target), `landing page should link ${target}`);
+    }
+
+    const withoutHtml = await fetch(`${base}/`, { headers: { accept: 'application/json' } });
+    assert.match(withoutHtml.headers.get('content-type') || '', /application\/json/);
+    const status = (await withoutHtml.json()) as { service: string };
+    assert.equal(status.service, 'relaydesk');
 
     const siteDir = path.join(tmpDir, 'external-site');
     fs.mkdirSync(path.join(siteDir, 'en'), { recursive: true });

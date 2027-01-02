@@ -175,7 +175,7 @@ All settings come from environment variables (see [`.env.example`](.env.example)
 
 ## 9. WhatsApp Authentication & Session Setup
 
-1. Open `http://localhost:8080/profiles`.
+1. Open `http://localhost:8080`: the built-in landing page explains the project and links every entry point (`/profiles`, `/qr`, `/mcp`, `/sse`, `/health`, `/ready`, API routes and aliases). Click **Ouvrir le CRM** or go directly to `http://localhost:8080/profiles`.
 2. If `CRM_PASSWORD` or `API_KEY` is set, sign in at the Auth Wall. If neither is set (and `API_KEYS` is empty), complete **First-time setup** in the browser (stored as an `scrypt` hash in SQLite).
 3. Open **WhatsApp Accounts** (or visit `/qr` when authenticated) and scan the locally rendered SVG QR code from **WhatsApp → Linked devices → Link a device**.
 4. To add a second number, create a new account in the CRM UI and scan its isolated QR code. Pairing payloads are rendered locally and never sent to third-party image hosts or leaked in `/api/accounts` JSON responses.
@@ -260,7 +260,8 @@ Grouped by domain (every tool is enforced by `src/mcp/tool-scopes.ts`):
 
 | Endpoint | Auth | Purpose |
 | :--- | :--- | :--- |
-| `GET /health` | Public (summary) / Key (full) | Liveness + optional diagnostics |
+| `GET /` | Public | Browser landing page (HTML) explaining routes and aliases; status JSON for non-HTML clients; MCP root aliases when session headers are present |
+| `GET /health` (`/status`) | Public (summary) / Key (full) | Liveness + optional diagnostics |
 | `GET /ready` | Public | SQLite readiness probe (`200` / `503`) |
 | `GET /api/auth/session` | Public | Auth/setup state |
 | `POST /api/auth/setup` · `login` · `logout` | Public (rate-limited) | First-run setup, login, logout |

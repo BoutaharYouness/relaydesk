@@ -46,6 +46,7 @@ import { sameOriginMutationMiddleware } from './middleware/same-origin.js';
 import { securityHeadersMiddleware } from './middleware/security-headers.js';
 import { registerAccountRoutes, type AccountRouteOptions } from './routes/accounts.js';
 import { registerAuthRoutes } from './routes/auth.js';
+import { renderHomePage } from './routes/home.js';
 import { registerProfileRoutes } from './routes/profiles.js';
 import { registerQrRoute } from './routes/qr.js';
 import { registerInsightRoutes } from './routes/insights.js';
@@ -697,13 +698,27 @@ export function createServerApp(options: CreateServerAppOptions = {}): express.E
       return dispatch();
     }
 
-    // Browser visits get the static site copied to ./site; JSON clients still
-    // receive the status payload below.
+    // Browser visits get an optional external static site (STATIC_SITE_DIR),
+    // otherwise the built-in directory page explaining routes and aliases.
+    // JSON clients still receive the status payload below.
+    const hasExternalSite = Boolean(siteIndex && existsSync(siteIndex));
     if (siteIndex && existsSync(siteIndex) && req.accepts(['html', 'json']) === 'html') {
       // no-transform keeps Cloudflare from injecting its Web Analytics beacon
       // into landing HTML, where a blocked beacon logs an SRI console error.
       res.setHeader('Cache-Control', 'public, max-age=0, no-transform');
       res.sendFile(siteIndex);
+      return;
+    }
+
+    if (!hasExternalSite && (req.headers.accept || '').includes('text/html')) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.type('html').send(
+        renderHomePage({
+          version: APP_VERSION,
+          demoMode: isDemoMode(),
+          authRequired: isCrmAuthRequired(),
+        })
+      );
       return;
     }
 
